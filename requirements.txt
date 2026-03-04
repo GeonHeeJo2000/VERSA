@@ -76,6 +76,7 @@ jupyterlab_pygments==0.3.0
 jupyterlab_server==2.27.3
 jupyterlab_widgets==3.0.13
 kiwisolver==1.4.7
+lightning-fabric==2.6.1
 lightning-utilities==0.11.9
 lxml==5.3.0
 Markdown==3.7
@@ -86,6 +87,7 @@ matplotlib-inline==0.1.7
 mdurl==0.1.2
 mistune==3.0.2
 more-itertools==10.8.0
+mplsoccer==1.6.1
 mpmath==1.3.0
 msgpack==1.1.0
 multidict==6.1.0
@@ -147,7 +149,7 @@ pyparsing==3.2.0
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
 python-json-logger==3.2.0
-pytorch-lightning==2.1.4
+pytorch-lightning==2.6.1
 pytz==2024.2
 PyYAML==6.0.2
 pyzmq==26.2.0
@@ -200,7 +202,6 @@ Unidecode==1.3.8
 uri-template==1.3.0
 url-normalize==2.2.1
 urllib3==2.2.3
--e git+https://github.com/UoS-CIDA-Lab/soccer-metric-lab.git@19b1b64292149f61bb2ab3dab15437d2721a05db#egg=versa
 wcwidth==0.2.13
 webcolors==24.11.1
 webencodings==0.5.1
