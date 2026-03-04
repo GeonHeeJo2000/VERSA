@@ -1,0 +1,37 @@
+# Ignore CSV files
+*.csv
+
+# Ignore JSON files
+*.json
+
+# Ignore H5 files
+*.h5
+
+# Ignore pkl files
+*.pkl
+
+# Ignore system files
+.DS_Store
+Thumbs.db
+
+*/runs/*
+*/saved/*
+*/__pycache__/*
+*/.ipynb_checkpoints/*
+*/.vscode/*
+*/.pytest_cache/*
+*/.mypy_cache/*
+*/.coverage
+*/.coverage.*
+*.pyc
+*.zip
+*.csv
+*.json
+*.ckpt
+*.pyc
+*.pdf
+*.png
+data/
+stores/
+*.mp4
+*.egg-info/
