@@ -258,9 +258,9 @@ def value(
     ''' 
 
     # reactor입장에서는 actor의 실점확률이 reactor의 득점확률로 변환되어야 함
-    v["reactor_offensive_value"] = reactor_offensive_value(actions, Pscores, Pconcedes)
-    v["reactor_defensive_value"] = reactor_defensive_value(actions, Pscores, Pconcedes)
-    v["reactor_vaep_value"] = v["reactor_offensive_value"] + v["reactor_defensive_value"]
+    # v["reactor_offensive_value"] = reactor_offensive_value(actions, Pscores, Pconcedes)
+    # v["reactor_defensive_value"] = reactor_defensive_value(actions, Pscores, Pconcedes)
+    # v["reactor_vaep_value"] = v["reactor_offensive_value"] + v["reactor_defensive_value"]
 
     return v
 
@@ -305,18 +305,19 @@ def calculate_total_vaep(vaep):
         .reset_index()
     )
     
-    stats_reactor = (
-        vaep[["reactor_player_id", "count", "reactor_vaep_value", "reactor_offensive_value", "reactor_defensive_value"]]
-        .groupby(["reactor_player_id"])
-        .sum()
-        .reset_index()
-        .rename(columns={"reactor_player_id": "player_id",
-                         "reactor_vaep_value": "vaep_value",
-                         "reactor_offensive_value": "offensive_value",
-                         "reactor_defensive_value": "defensive_value"})
-    )
+    # stats_reactor = (
+    #     vaep[["reactor_player_id", "count", "reactor_vaep_value", "reactor_offensive_value", "reactor_defensive_value"]]
+    #     .groupby(["reactor_player_id"])
+    #     .sum()
+    #     .reset_index()
+    #     .rename(columns={"reactor_player_id": "player_id",
+    #                      "reactor_vaep_value": "vaep_value",
+    #                      "reactor_offensive_value": "offensive_value",
+    #                      "reactor_defensive_value": "defensive_value"})
+    # )
 
-    stats = pd.concat([stats_player, stats_reactor]).groupby(["player_id"]).sum().reset_index()
+    # stats = pd.concat([stats_player, stats_reactor]).groupby(["player_id"]).sum().reset_index()
+    stats = pd.concat([stats_player]).groupby(["player_id"]).sum().reset_index()
     stats = stats[stats["player_id"].notna()]
 
     return stats

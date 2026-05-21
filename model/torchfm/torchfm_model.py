@@ -7,13 +7,11 @@ from .model import (
 )
 
 class PytorchFMModel(pl.LightningModule):
-    def __init__(self, model, criterion, learning_rate, weight_decay, col):
+    def __init__(self, model, learning_rate, weight_decay):
         super(PytorchFMModel, self).__init__()
 
         self.model = model
-        self.col = col  # 'scores' or 'concedes'
-
-        self.criterion = criterion #torch.nn.BCELoss()
+        self.criterion = torch.nn.BCELoss()
 
         self.learning_rate = learning_rate
         self.weight_decay = weight_decay
@@ -27,20 +25,20 @@ class PytorchFMModel(pl.LightningModule):
 
         # multiclass : CE 손실 함수일 경우, target은 long이어야 함
         if isinstance(self.criterion, torch.nn.CrossEntropyLoss):
-            loss = self.criterion(y_hat, y[self.col].long())  
+            loss = self.criterion(y_hat, y.long())  
         else: # binary : BCE의 경우, target은 float이어야 함
-            loss = self.criterion(y_hat, y[self.col])  
+            loss = self.criterion(y_hat, y)  
             
-        return loss, y_hat, y[self.col]
+        return loss, y_hat, y
 
     def training_step(self, batch, batch_idx):
         loss, preds, targets = self.step(batch)
-        self.log(f"{self.col}/train_loss", loss, on_step=False, on_epoch=True, prog_bar=True)
+        self.log("train_loss", loss, on_step=False, on_epoch=True, prog_bar=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
         loss, preds, targets = self.step(batch)
-        self.log(f"{self.col}/val_loss", loss, on_step=False, on_epoch=True, prog_bar=True)
+        self.log("val_loss", loss, on_step=False, on_epoch=True, prog_bar=True)
         return loss
 
     def test_step(self, batch, batch_idx):

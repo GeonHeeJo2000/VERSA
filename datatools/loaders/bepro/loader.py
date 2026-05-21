@@ -70,6 +70,7 @@ class BeproLoader(EventDataLoader):
         ]
 
         league = _localloadjson(path = Path(self._root / "competitions.json")) # List
+        league = league["result"]
 
         competitions = []
         for league_info in league: # row: Dict
@@ -77,6 +78,8 @@ class BeproLoader(EventDataLoader):
             competition_name_en = league_info["name_en"].replace(" ", "")
 
             seasons = _localloadjson(path = Path(self._root / competition_name_en / "season.json")) # list
+            seasons = seasons["result"] # list of dict
+
             for season_info in seasons:
                 competitions.append([season_info["id"], competition_id, competition_name_en, league_info["iso_country_code"], season_info["name"]])
                 self.season_info[(competition_id, season_info["id"])] = (competition_name_en, season_info["name"])
@@ -122,6 +125,7 @@ class BeproLoader(EventDataLoader):
         for game_id in game_ids:
             self.game_info[game_id] = (competition_name, season_name)
             match_info = _localloadjson(Path(path / "match" / f"{game_id}" / "info.json")) # Dict
+            match_info = match_info["result"]
 
             round = match_info["round"]          
             game_day = int(round["name"].split(" ")[-1]) if "Round" in round["name"] else round["id"] # 승강제 데이터셋은 Round가 없음
@@ -142,6 +146,7 @@ class BeproLoader(EventDataLoader):
     def _lineups(self, game_id: int) -> list:
         path = self.get_path({"game_id": game_id})
         lineup = _localloadjson(Path(path / "match" / f"{game_id}" / "lineup.json")) # List
+        lineup = lineup["result"] # list of dict
 
         return lineup
     
@@ -161,7 +166,7 @@ class BeproLoader(EventDataLoader):
 
         # team.json : 시즌별 모든 팀의 정보(team_id, team_name, team_name_en)
         # lineup.json : 경기별 팀의 정보(game_id, team_id)
-        team = pd.DataFrame(_localloadjson(Path(path / "team.json"))) # List
+        team = pd.DataFrame(_localloadjson(Path(path / "team.json"))["result"]) # List
         lineup = pd.DataFrame(self._lineups(game_id))
 
         obj = pd.merge(lineup, team, left_on = "team_id", right_on = "id", how = "left")
@@ -204,8 +209,8 @@ class BeproLoader(EventDataLoader):
         lineup["game_id"] = game_id
 
         # 팀별 player information추출 : 선수full이름, 선수full영문이름, 메인포지션, 생년월일등...
-        teamA = _localloadjson(Path(path / "player" / f'{lineup["team_id"].unique()[0]}.json')) # list
-        teamB = _localloadjson(Path(path / "player" / f'{lineup["team_id"].unique()[1]}.json')) # list
+        teamA = _localloadjson(Path(path / "player" / f'{lineup["team_id"].unique()[0]}.json'))["result"] # list
+        teamB = _localloadjson(Path(path / "player" / f'{lineup["team_id"].unique()[1]}.json'))["result"] # list
         team_df = pd.concat([pd.DataFrame(teamA), pd.DataFrame(teamB)]).reset_index()
         
         lineup = pd.merge(lineup, team_df, left_on = ["team_id", "player_id"], right_on = ["team_id", "id"], how="left", suffixes=("","_drop"))
@@ -235,6 +240,7 @@ class BeproLoader(EventDataLoader):
     def player_stats(self, game_id) -> DataFrame:
         path = self.get_path({"game_id": game_id})
         player_stats = _localloadjson(os.path.join(path, "match", f"{game_id}", "player_stats.json"))
+        player_stats = player_stats["result"] # list of dict
 
         data = []
         cols = ["team_id", "player_id", "play_time", "rating"]
@@ -280,7 +286,7 @@ class BeproLoader(EventDataLoader):
         ]
         
         path = self.get_path({"game_id": game_id})
-        events = pd.DataFrame(_localloadjson(Path(path / "match" / f"{game_id}" / "event_data.json"))) # List
+        events = pd.DataFrame(_localloadjson(Path(path / "match" / f"{game_id}" / "event_data.json"))["result"]) # List
         events = events.rename(columns={"id" : "event_id", "match_id" : "game_id"})
         events["period_id"] = events["event_period"].map(self.PERIOD_DICT)
 
@@ -302,7 +308,7 @@ class BeproLoader(EventDataLoader):
         ]
         
         path = self.get_path({"game_id": game_id})
-        seqs = pd.DataFrame(_localloadjson(Path(path / "match" / f"{game_id}" / "sequence_data.json"))) # List
+        seqs = pd.DataFrame(_localloadjson(Path(path / "match" / f"{game_id}" / "sequence_data.json"))["result"]) # List
         seqs["game_id"] = game_id
         seqs["period_id"] = seqs["event_period"].map(self.PERIOD_DICT)
 

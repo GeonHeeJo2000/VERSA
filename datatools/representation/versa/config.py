@@ -31,6 +31,20 @@ LEFT_POST = 0.449 * GOAL_LINE_LENGTH # convert ratio to meter
 RIGHT_POST = 0.551 * GOAL_LINE_LENGTH # convert ratio to meter
 CENTER_POST = (LEFT_POST+RIGHT_POST) / 2
 
+RAW = "Raw"
+DELETE = "Delete"
+INSERT = "Insert"
+MODIFY = "Modify"
+SWAP = "Swap"
+
+actions = [
+    "Pass_Freekick", "Shot_Freekick", "Pass_Corner", "Shot_Corner", "Penalty Kick", "Throw-In", "Goal Kick",
+    "Own Goal", "Goal", "Out", "Goal Miss",
+    "Tackle", "Intervention", "Interception", "Block",
+    "Pass Received", "Recovery", "Catch", "Parry",
+    "Error", "Carry", "Take-On", "Foul", 
+    "Shot", "Clearance", "Pass", "Cross", "Pause"
+]
 priority_map = {
     "Pass_Freekick": 0,
     "Shot_Freekick": 0,
@@ -111,8 +125,8 @@ PASS_LIKE = [
 
 POSSESSION_LIKE = [
     "Pass Received", "Interception", 
-    "Recovery", "Carry", "Take-On", 
-    "Catch"
+    "Recovery", "Catch",
+    "Carry", "Take-On"
 ]
 
 ON_BALL_LIKE = [
@@ -135,17 +149,21 @@ EXIST_END_LOC_LIKE = [
 
 PRINT_COLS = [
     "game_id", "original_event_id", "action_id",
+    #"original_event_id",
     "period_id",  "time_seconds", 
     "team_id", "player_id", 
     'start_x', 'start_y',
     "end_x", "end_y", 
     "type_name", "result_name", 
-    "relative_player_id", "relative_id",
+    # "handler_type",
+    # "relative_player_id", "relative_event_id",
+    # "relative_time_seconds",
+    #"source_state", "target_state",
     # "reactor_player_id", "reactor_team_id",
     # "pair_id"
 ]
 
-actiontypes: list[str] = list(priority_map.keys())
+actiontypes: list[str] = actions #list(priority_map.keys())
 def actiontypes_df() -> pd.DataFrame:
     """Return a dataframe with the type id and type name of each SPADL action type.
 
@@ -154,8 +172,24 @@ def actiontypes_df() -> pd.DataFrame:
     pd.DataFrame
         The 'type_id' and 'type_name' of each SPADL action type.
     """
+   
     return pd.DataFrame(list(enumerate(actiontypes)), columns=["type_id", "type_name"])
 
+results: list[str] = [
+    "Successful", "Unsuccessful", 
+    "Offside", # special case for pass
+    "Yellow_Card", "Second_Yellow_Card", "Direct_Red_Card", # special case for foul
+    "Goal", "Blocked", "Goal Miss" # special case for shot
+]
+def results_df() -> pd.DataFrame:
+    """Return a dataframe with the result id and result name of each SPADL action result.
+
+    Returns
+    -------
+    pd.DataFrame
+        The 'result_id' and 'result_name' of each SPADL action result.
+    """
+    return pd.DataFrame(list(enumerate(results)), columns=["result_id", "result_name"])
 
 simplify_versa_map = {
     ("Pass_Freekick", "*"): "Freekick",
@@ -176,14 +210,14 @@ simplify_versa_map = {
     ("Goal", "*"): "Goal",
     ("Out", "*"): "Out",
 
-    ("Goal Post", "*"): "Delete",
-    ("Goal Miss", "*"): "Delete",
+    #("Goal Post", "*"): "Delete",
+    ("Goal Miss", "*"): "Goal Miss", #"Delete",
 
-    ("Defensive Line Support", "*"): "Delete",
-    ("Aerial Clearance", "*"): "Delete",
+    #("Defensive Line Support", "*"): "Delete",
+    #("Aerial Clearance", "*"): "Delete",
 
-    ("Duel", "*"): "Delete",
-    ("Intervention", "*"): "Delete",
+    #("Duel", "*"): "Delete",
+    ("Intervention", "*"): "Intervention", #"Delete",
     ("Tackle", "*"): "Tackle",
     ("Interception", "*"): "Interception",
 
@@ -200,21 +234,28 @@ simplify_versa_map = {
 
     ("Clearance", "*"): "Clearance",
 
-
     ("Foul", "*"): "Foul",
     # ("Foul_Throw", "*"): "Foul",
     # ("Handball_Foul", "*"): "Foul",
 
-    ("Offside", "*"): "Offside",
+    #("Offside", "*"): "Offside",
 
-    ("Block", "*"): "Delete",
-    ("Deflection", "*"): "Delete",
+    ("Block", "*"): "Block", #"Delete",
+    #("Deflection", "*"): "Delete",
     # ("Hit", "*"): "Delete",
+
+    ("Pause", "*"): "Delete"
 }
 
 # set은 중복된 원소를 제거할 때 사용하지만, 순서를 보장하지 않기 때문에, 
 # 최초 등장 순서를 유지하면서 중복만 제거하기 위해 dict.fromkeys() 사용
-simply_actiontypes = list(dict.fromkeys(v for v in simplify_versa_map.values()))
+simply_actiontypes = ["Freekick", "Corner", "Penalty Kick", "Throw-In", 
+                      "Goal Kick", "Pass", "Cross", "Catch", "Parry",
+                      "Own Goal", "Goal", "Out", "Goal Miss", 
+                      "Intervention", "Tackle", "Interception",
+                        "Received", "Recovery", "Error", "Carry", "Take-On", "Shot",
+                         "Clearance", "Foul", "Block", "Delete"]
+# simply_actiontypes = list(dict.fromkeys(v for v in simplify_versa_map.values()))
 def simply_actiontypes_df() -> pd.DataFrame:
     """Return a dataframe with the type id and type name of each SPADL action type.
 

@@ -155,7 +155,7 @@ def _sort_sequence(df_events: pd.DataFrame, sequences: pd.DataFrame) -> pd.DataF
 
     return df_events.reset_index(drop=True)
 
-def _clean_events(df_events: pd.DataFrame, remove_event_types) -> pd.DataFrame:
+def _clean_events(df_events: pd.DataFrame, remove_event_types: list) -> pd.DataFrame:
     """
     데이터프레임에서 특정 이벤트 타입을 제거하는 함수.
     remove_event_types (list): 제거할 이벤트 타입 목록
@@ -179,8 +179,8 @@ def _clean_events(df_events: pd.DataFrame, remove_event_types) -> pd.DataFrame:
     # 처음부터 빈 리스트이거나 제거하므로써 remove_event_types로 인해 빈 리스트가 된 행 제거
     missing_cond = (
         (df_events['event_types'].apply(len) == 0)
-        # | (events["team_id"].isna())   # we do not remove missing team_id to better capture the context
-        # | (events["player_id"].isna()) # we do not remove missing player_id to better capture the context
+        | (df_events["team_id"].isna())   # we do not remove missing team_id to better capture the context
+        | (df_events["player_id"].isna()) # we do not remove missing player_id to better capture the context
     )
     df_events = df_events[~missing_cond].reset_index(drop=True)
 

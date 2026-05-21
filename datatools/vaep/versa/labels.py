@@ -261,3 +261,15 @@ def concedes_by_seconds(actions: DataFrame[VERSASchema], n_seconds: int = N_SECO
         res = res | owngoal_cond
 
     return pd.DataFrame(res, columns=["concedes_by_seconds"])
+
+def next_event_prediction(actions: pd.DataFrame, n_actions: int = 1) -> pd.DataFrame:
+    """미래 n_actions 시점의 액션 타입을 예측하기 위한 라벨을 생성합니다. (predict task)"""
+    type_ids = actions["type_id"].astype(int).reset_index(drop=True)
+    targets = type_ids.shift(-n_actions).fillna(type_ids.iloc[-1]).astype(int)
+    
+    return pd.DataFrame(targets.values, columns=["target_action_id"])
+
+def current_event_correction(actions: pd.DataFrame) -> pd.DataFrame:
+    """현재 시점의 올바른 액션 타입을 라벨로 반환합니다. (correct task)"""
+    type_ids = actions["type_id"].astype(int).reset_index(drop=True)
+    return pd.DataFrame(type_ids.values, columns=["target_action_id"])

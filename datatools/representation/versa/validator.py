@@ -5,7 +5,7 @@ from transitions import Machine
 
 from .handler import ErrorHandler
 from .condition import Condition
-from .config import PRINT_COLS, SELF_LOOP_LIKE, SETPIECE_LIKE
+from .config import PRINT_COLS, SELF_LOOP_LIKE, SETPIECE_LIKE, DELETE, INSERT, SWAP, MODIFY, RAW
 
 # 대전제: State Machine은 현재의 Current State와 그 Attribute로 다음 State를 명확하게 예측 및 검증할 수 있다.
 class Validator:
@@ -19,6 +19,13 @@ class Validator:
         """
         self.MAX_RESOLVE_ATTEMPTS = 2
         self.window_size = window_size
+
+        self.ablation_config = {
+            INSERT: True,
+            DELETE: True,
+            SWAP: True,
+            MODIFY: False
+        }
 
         self.state_machine = None
         self.error_handler = ErrorHandler()
@@ -45,7 +52,12 @@ class Validator:
                 "trigger": t["trigger"],
                 "source": t["source"],
                 "dest": t["dest"],
-                "conditions": getattr(self.condition, t.get("conditions", "always_true"))
+                #"conditions": getattr(self.condition, t.get("conditions", "always_true"))
+                # "conditions": (
+                #     [getattr(self.condition, c) for c in t["conditions"]] if isinstance(t.get("conditions"), list)
+                #     else getattr(self.condition, t.get("conditions", "always_true"))
+                # )
+                "conditions": [getattr(self.condition, c) for c in t.get("conditions", ["always_true"])]
             }     
             for t in self.rules["transitions"]
         ]
@@ -58,7 +70,7 @@ class Validator:
             initial=initial_state,
             auto_transitions=False  # 의도하지 않은 전이 방지
         )
-
+       
         # print(f"Initialized state machine with initial state: {initial_state}")
         # print(self.state_machine.__dict__.keys())
 
@@ -89,18 +101,25 @@ class Validator:
         self._initialize_state_machine()
         
         df_events = df_events.reset_index(drop=True)
+        df_events["handler_type"] = RAW
 
         # Set teams and players in ErrorHandler
         teams_ids = df_events["team_id"].unique().tolist()
         players_ids = df_events["player_id"].unique().tolist()
         self.error_handler.set_teams(teams_ids)
         self.error_handler.set_players(players_ids)
-
+    
         # why use stack structure?: if generate or modify event, need to revalidate from current event
         idx_stack = list(df_events.index)[::-1] 
         while idx_stack:
             idx = idx_stack.pop()
-            trigger = df_events.loc[idx, "type_name"]
+            
+            # DELETE 행은 건너뛰기 (ablation study용으로 데이터만 남겨둠)
+            if df_events.at[idx, "handler_type"] == DELETE:
+                attempt = 0
+                continue
+            
+            trigger = df_events.at[idx, "type_name"]
             current_state = self.state_machine.state
 
             # create a window table
@@ -121,7 +140,7 @@ class Validator:
                 #continue
 
                 # Try to handle the error with limited attempts
-                if attempt <= self.MAX_RESOLVE_ATTEMPTS:
+                if attempt < self.MAX_RESOLVE_ATTEMPTS:
                     # Error Handler module
                     window, trigger, rollback_idx = self.handler(trigger=trigger, window=window, idx=idx)
                     attempt += 1
@@ -136,22 +155,17 @@ class Validator:
                     [df_events.loc[:min_window_idx-1], window, df_events.loc[max_window_idx+1:]], 
                     axis=0, ignore_index=False, sort=False
                 ).reset_index(drop=True)
-                
+            
+                # Warning: not include rollback_idx event.
                 idx_stack = list(df_events.index)[:rollback_idx:-1]   
-
-            # 디버깅: 현재 이벤트의 상태 전이 결과 출력
-            #print(f"Validated event idx: {idx}, trigger: {trigger}, from '{current_state}' to '{self.state_machine.state}\n{window[PRINT_COLS]}'")
-
+            
             # 시퀀스 정의 규칙
             # 1. Kick-Off or Set-Piece (self-loop 제외) 상태로 전이되는 경우
             # 2. in-possession 상태(self-loop 제외)로 전이할 때, 직전 in-possession 상태의 team_id와 다른 경우
-            if idx + 1 >= len(df_events):
-                continue
-            
             if current_state == "kick_off":
                 self.sequence_id += 1
                 self.previous_team_in_possession = df_events.at[idx, "team_id"]
-            elif current_state == "set_piece" and df_events.at[idx, "type_name"] in SETPIECE_LIKE + ["Ball Received"]:
+            elif current_state == "set_piece" and df_events.at[idx, "type_name"] in SETPIECE_LIKE:
                 self.sequence_id += 1
                 self.previous_team_in_possession = df_events.at[idx, "team_id"]
             elif self.state_machine.state == "in_possession" and df_events.at[idx, "type_name"] not in SELF_LOOP_LIKE:
@@ -160,7 +174,7 @@ class Validator:
                     self.previous_team_in_possession = df_events.at[idx, "team_id"]
             else:
                 pass
-            
+
             df_events.at[idx, "sequence_id"] = self.sequence_id
             df_events.at[idx, "source_state"] = current_state
             df_events.at[idx, "target_state"] = self.state_machine.state
@@ -217,7 +231,7 @@ class Validator:
         elif trigger in ["Clearance", "Block", "Intervention", "Parry", "Deflection", "Error", "Goal Post", "Goal Miss"]:
             # in_ball_neutral_cond: 공이 중립 상태에서 발생할 수 있는 이벤트가 발생한 경우, 에러가 발생하지 않도록 처리 -> in_ball_neutral 상태로 변경
             expected_state = "ball_neutral"
-        elif trigger in ["Offside", "Foul"]:
+        elif trigger in ["Offside", "Foul", "Out", "Pause"]:
             # in_setpiece_cond: 세트피스 상태에서 발생할 수 있는 이벤트가 발생한 경우, 에러가 발생하지 않도록 처리 -> in_setpiece 상태로 변경
             expected_state = "set_piece"
         elif trigger in ["Shot", "Shot_Freekick", "Penalty Kick", "Shot_Corner"]:
@@ -269,28 +283,34 @@ class Validator:
             "next_state": None,
             "error": None,
         }
-
+ 
         # 1. 오류 처리 핸들러 실행
+        backup_window = window.copy() # 핸들러 적용 전 window 백업
         first_idx = window.index[0]
         handler = self.get_method("handler", trigger)
+        
         # handler_type: Insert, Delete, Swap, Modify
         window, handler_type = handler(self.state_machine.state, window, idx)
 
+        # Ablation study: 특정 핸들러 유형을 비활성화하여 오류 해결에 미치는 영향 분석
+        if handler_type is not None and not self.ablation_config[handler_type]:
+            window = backup_window
+            handler_type = None
+
         # 2. 핸들러 적용 후 정보 업데이트
         window.index = range(first_idx, first_idx + len(window))
+        if handler_type == DELETE:
+            rollback_idx = max(idx - 1, first_idx) # 다음 idx 부터 검증하기 위함
 
-        if handler_type == "Delete":
-            rollback_idx = idx - 1 if idx - 1 >= first_idx else first_idx
-
-            if idx in window.index:
-                updated_trigger = window.at[idx, "type_name"]
+            if idx + 1 in window.index: # if idx is last event in the window.
+                updated_trigger = window.at[idx+1, "type_name"] # idx번째 이벤트가 삭제된 경우, idx+1번째 이벤트부터 다시 검증
                 is_trigger = self.get_method("is_trigger", updated_trigger)
                 if is_trigger(window=window, idx=idx):
                     possible_transitions = self.state_machine.get_transitions(trigger=updated_trigger, source=self.state_machine.state)
                     self.df_errors.append({**default_error_info,
                         "updated_event": updated_trigger,
                         "next_state": possible_transitions[0].dest,
-                        "error": f"Resolved on attempt by Deletion",
+                        "error": f"Resolved on attempt by {handler_type}",
                     })
             else:
                 updated_trigger = None
@@ -299,26 +319,27 @@ class Validator:
                     "next_state": None,
                     "error": f"Resolved on attempt by Deletion",
                 })
-        elif handler_type == "Swap":
+
+        elif handler_type == SWAP:
             updated_trigger = window.at[idx, "type_name"] 
-            self.df_errors.append({**default_error_info,
-                "updated_event": updated_trigger,
-                "next_state": self.state_machine.state,
-                "error": f"Resolved on attempt by Swap",
-            })
+            # self.df_errors.append({**default_error_info,
+            #     "updated_event": updated_trigger,
+            #     "next_state": self.state_machine.state,
+            #     "error": f"Resolved on attempt by {handler_type}",
+            # })
             # [Swap & Rollback]
             # 이벤트 순서가 변경(Swap)되어 idx번째 이벤트가 더 앞쪽인 swap_idx로 이동한 경우, 
             # 이동한 위치의 바로 직전 이벤트(rollback_idx)를 이후 상태로 Rollback함.
             # ex) Clearance(rollback_idx) -> Recovery(swap_idx) -> Block(idx)   
             # Recovery <-> Block 순서가 바뀌었으므로, Clearance -> Block -> Recovery 순서로 재배치 이후 Block 부터 다시 상태 검증하므로 Clearance 이벤트 직후로 상태로 Rollback
-            if window[window["action_id"] == action_id].index[0] < idx:
-                swap_idx = window[window["action_id"] == action_id].index[0]
-                rollback_idx = swap_idx - 1 if swap_idx - 1 >= first_idx else first_idx
+            swap_idx = window[window["action_id"] == action_id].index[0]
+            if swap_idx < idx:
+                rollback_idx = max(swap_idx - 1, first_idx) # swap_idx 부터 검증하기 위함
                 _ = self.detect(trigger=window.at[rollback_idx, "type_name"])
-                updated_trigger = window.at[swap_idx, "type_name"]
+                updated_trigger = window.at[swap_idx, "type_name"] # swap된 이벤트부터 다시 검증
             else:
-                rollback_idx = idx - 1 if idx - 1 >= first_idx else first_idx
-                updated_trigger = window.at[idx, "type_name"]
+                rollback_idx = max(idx - 1, first_idx) # 현재 idx 부터 검증하기 위함
+                updated_trigger = window.at[idx, "type_name"] # swap된 이벤트가 idx번째 이벤트 이후에 있는 경우, idx번째 이벤트부터 다시 검증
 
 
             is_trigger = self.get_method("is_trigger", updated_trigger)
@@ -327,13 +348,13 @@ class Validator:
                 self.df_errors.append({**default_error_info,
                     "updated_event": updated_trigger,
                     "next_state": possible_transitions[0].dest,
-                    "error": f"Resolved on attempt by Swap",
+                    "error": f"Resolved on attempt by {handler_type}",
                 })
-        elif handler_type in ["Insert", "Modify"]:
-            rollback_idx = idx - 1 if idx - 1 >= first_idx else first_idx
+        elif handler_type in [INSERT, MODIFY]:
+            rollback_idx = max(idx - 1, first_idx) # 현재 idx 부터 검증하기 위함
 
             # 4. 성공 시: 해결 정보 생성 후 즉시 반환
-            updated_trigger = window.at[idx, "type_name"] 
+            updated_trigger = window.at[idx, "type_name"] # idx번째 이벤트가 수정 또는 새로 생성된 이벤트인 경우, idx번째 이벤트부터 다시 검증
             is_trigger = self.get_method("is_trigger", updated_trigger)
             if is_trigger(window=window, idx=idx):
                 possible_transitions = self.state_machine.get_transitions(trigger=updated_trigger, source=self.state_machine.state)
@@ -343,10 +364,10 @@ class Validator:
                     "error": f"Resolved on attempt by {handler_type}",
                 })
         else:
-            # 핸들러가 아무런 동작을 하지 않은 경우
-            rollback_idx = idx
+            # 핸들러가 동작하지 않거나 해결할 수 없는 경우, 다음 idx + 1 부터 검증
+            rollback_idx = max(idx - 1, first_idx) # 동작하지 않아도, 항상 현재 idx부터 다시 검증하기 위함
             updated_trigger = None
-
+            
         return window, updated_trigger, rollback_idx
 
     def analyze_errors(self, trigger, window, idx):

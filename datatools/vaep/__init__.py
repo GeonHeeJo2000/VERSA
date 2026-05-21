@@ -1,1 +1,2 @@
-from .component import XGBoostComponent, CatBoostComponent, PytorchFMComponent, DeepTabularComponent
+from .component import XGBoostComponent, CatBoostComponent, DeepTabularComponent
+

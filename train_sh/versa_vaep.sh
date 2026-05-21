@@ -2,58 +2,58 @@ python train.py \
 --trial 0 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
 --representation versa \
---nb_prev_actions 3 \
+--format full \
+--task vaep \
 --model catboost \
---task 10_actions \
---format std \
---params_file params/versa_vaep.json
+--nb_prev_actions 3 \
+--label scores \
+--params_file params.json \
+--debug
 
 python train.py \
 --trial 1 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
 --representation versa \
---nb_prev_actions 3 \
---model catboost \
---task 10_actions \
 --format full \
---params_file params/versa_vaep.json
+--task vaep \
+--model catboost \
+--nb_prev_actions 3 \
+--label concedes \
+--params_file params.json \
+--debug
+
+python train.py \
+--trial 0 \
+--data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
+--representation versa \
+--format full \
+--task vaep \
+--model transformer \
+--nb_prev_actions 10 \
+--label scores \
+--params_file params.json \
+--debug
+
+python train.py \
+--trial 1 \
+--data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
+--representation versa \
+--format full \
+--task vaep \
+--model transformer \
+--nb_prev_actions 10 \
+--label concedes \
+--params_file params.json \
+--debug
 
 python train.py \
 --trial 2 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
 --representation versa \
---nb_prev_actions 3 \
---model catboost \
---task 10_actions \
---format simp \
---params_file params/versa_vaep.json
-
-python train.py \
---trial 3 \
---data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
---representation versa \
---nb_prev_actions 20 \
---model lstm \
---task 10_actions \
 --format full \
---params_file params/versa_vaep.json
-
-python train.py \
---trial 4 \
---data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
---representation versa \
---nb_prev_actions 20 \
---model gru \
---task 10_actions \
---format full \
---params_file params/versa_vaep.json
-
-python train.py \
---trial 5 \
---data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
---representation versa \
---nb_prev_actions 20 \
+--task correct \
 --model transformer \
---task 10_actions \
---format full \
---params_file params/versa_vaep.json
+--nb_prev_actions 10 \
+--label events \
+--params_file params.json \
+--debug

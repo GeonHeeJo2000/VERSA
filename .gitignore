@@ -3,12 +3,17 @@
 
 # Ignore JSON files
 *.json
+!params.json # Keep params.json for tracking experiment parameters
 
 # Ignore H5 files
 *.h5
 
 # Ignore pkl files
 *.pkl
+
+# Ignore Test files
+p.py
+t.py
 
 # Ignore system files
 .DS_Store

@@ -104,7 +104,7 @@ def get_surrounding_bepro_events(events, events_ids: list, prev_range: int = 2, 
 
     cols = ['game_id', 'event_id', 'period_id', 'team_id', 
             'player_id', 'event_time', 'x', 'y',
-            'event_types', 'relative_event', 'reactor_team_id', 'reactor_player_id', 'pair_id']
+            'event_types', 'relative_event']
     return events.loc[sorted(list(set(prev_idx + idx + next_idx)))][cols]
 
 # 이전 / 이후 이벤트의 범위를 파라미터로 제공하여 해당 범위 내 이벤트들을 출력하도록 수정

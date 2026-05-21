@@ -20,6 +20,7 @@ from datatools.representation.spadl.bepro import (
 import datatools.representation.versa as versa
 
 from .config import GOAL_LINE_LENGTH, SETPIECE_LIKE, PRINT_COLS
+from . import config as versaconfig
 
 Eighteen_YARD = 16.4592 # 18yard = 16.4592meter
 
@@ -29,19 +30,22 @@ def convert_to_actions(
     home_team_id: int, 
 	xy_fidelity_version: Optional[int] = None,
 	shot_fidelity_version: Optional[int] = None,
+    df_teams: Optional[pd.DataFrame] = None,
+    df_players: Optional[pd.DataFrame] = None
 ) -> DataFrame[VERSASchema]:
     """
     Convert K-league events to VERSA actions.
     """
-    
+   
     events = events.sort_values(
         ["period_id", "event_time"], 
         kind="mergesort"
     ).reset_index(drop=True) 
     # 분석에 활용하지 않은 이벤트 제거: 결측치 & 중복값
-    events = _clean_events(events, remove_event_types=["Substitution", "Control Under Pressure"])
+    # TODO: remove duel, aerial clearance, defensive line support in versa.
+    events = _clean_events(events, remove_event_types=["Substitution", "Control Under Pressure", "Duel", "Aerial Clearance", "Defensive Line Support"])
     events = _sort_sequence(events, sequences) 
-
+    
     events = _convert_exception_events(events) # 예외 이벤트 처리
     events = _convert_pass_locations(events) # 패스의 끝 위치를 추정하여 보간
     events = _convert_shot_locations(events) # 슛의 끝 위치를 추정하여 보간
@@ -49,41 +53,14 @@ def convert_to_actions(
     # 홈팀과 원정팀의 플레이 방향을 고정 : 홈팀은 아래에서 위쪽으로, 원정팀은 위에서 아래쪽으로 플레이합니다.
     events = _fix_direction_of_play(events, home_team_id) 
     
-    events["reactor_team_id"], events["reactor_player_id"] = np.nan, np.nan
-    events["pair_id"] = np.nan
-    events = _find_duel_pairs(events) # Duel이벤트를 pair로 묶는 작업
-    events = _find_foul_pairs(events) # Foul이벤트를 pair로 묶는 작업
-
-	# Debug: 특정 이벤트 주변 이벤트 출력
-    # surround_events = get_surrounding_bepro_events(events, [99532087], prev_range=4, next_range=5)
-    # print("\n=== Surrounding Events ===")
-    # print(surround_events)
-    # for idx in surround_events.index:
-    #     print(f"({idx}): {surround_events.at[idx, 'event_types']}, {surround_events.at[idx, 'relative_event']}")
-    # #exit()
-
-    for col in ["id", "event_time", "player_id"]:
-        events[f"relative_{col}"] = events.relative_event.apply(
-            lambda x: x.get(col) if isinstance(x, dict) else np.nan
-        )
-    
     # 동일한 특성을 갖는 이벤트는 병합
-    events["event_types"] = events["event_types"].apply(_simplify_foul_events) # 중복해서 기록되는 foul이벤트 정보를 simplify하는 작업
-    events = _simplify_received_events(events) # 중복해서 기록되는 received이벤트 정보를 simplify하는 작업
-
-    events["event_types"] = events["event_types"].apply(_convert_setpiece_events) # Pass(or Shot) + Set Piece가 결합된 정보를 simplify하는 작업
-    events["event_types"] = events["event_types"].apply(_convert_save_events)
-    events["event_types"] = events["event_types"].apply(_convert_pass_events) # Pass, Cross 이벤트 정보를 분리하는 작업
-    events["event_types"] = events["event_types"].apply(_convert_step_in_events) # Step-in 이벤트 정보를 Carry로 변경하는 작업
-    events["event_types"] = events["event_types"].apply(_convert_hit_events) # Hit 이벤트 정보를 Deflection로 변경하는 작업
-    events["event_types"] = events["event_types"].apply(_convert_ball_received_events) # Ball Received 이벤트를 Recovery로 변경하는 작업
-
+    events = _get_relative_info(events) 
+    events = _convert_versa_events(events) # VERSA 이벤트로 변환하는 작업
     events = _parse_event(events).reset_index(drop=True)
 
     actions = pd.DataFrame()
     actions["game_id"] = events.game_id.astype(int)
     actions["original_event_id"] = events.event_id
-    actions["action_id"] = range(len(actions))
     actions["period_id"] = events.period_id.astype(int)
 
     # convert minute to absolute second
@@ -107,13 +84,10 @@ def convert_to_actions(
 
     actions["team_id"] = events.team_id
     actions["player_id"] = events.player_id
+    
+    actions["relative_event_id"] = events.relative_event_id
+    actions["relative_team_id"] = events.relative_player_id.map(events.groupby("player_id")["team_id"].first())
     actions["relative_player_id"] = events.relative_player_id
-    actions["reactor_team_id"] = np.nan
-    actions["reactor_player_id"] = np.nan
-
-    actions["relative_id"] = events.relative_id
-    actions["pair_id"] = events.pair_id
-
 
     # K-league경기장 형태를 SPADL형태로 변환 : 68x105 -> 105x68로 변환
     actions["start_x"] = events.y
@@ -122,24 +96,89 @@ def convert_to_actions(
     actions["end_y"] = GOAL_LINE_LENGTH - events.end_x
 
     # 주의 사항: type_name 기반으로 필터링을 진행하기 때문에 가장 마지막에 event정보를 사용해야 함 (먼저 제거하면 events과 actions의 인덱스가 맞지 않음)
-    actions["type_name"] = events.type_name.apply(lambda x: x.get("event_type", np.nan))
-    actions["result_name"] = events.type_name.apply(lambda x: x.get("outcome", np.nan))
-    actions["type_id"] = actions.type_name.apply(lambda x: versa.actiontypes.index(x))
+    actions["type_name"] = events.event_types.apply(lambda x: x.get("event_type", np.nan))
+    actions["result_name"] = _fix_results(events)
+    actions = actions.groupby("period_id").apply(_unify_events).reset_index(drop=True) # 이벤트 병합
+
+    # print("== Actions before conversion to VERSA ==")
+    # before_margin = 6
+    # after_margin = 8
+    # e_id = 72418549.0
+    # events["team_name"] = events.team_id.map(df_teams.set_index("team_id")["team_name_ko"])
+    # events["player_name"] = events.player_id.map(df_players.set_index("player_id")["player_name"])
+    # actions["team_name"] = actions.team_id.map(df_teams.set_index("team_id")["team_name_ko"])
+    # actions["player_name"] = actions.player_id.map(df_players.set_index("player_id")["nickname"])
+    # actions["jersey_number"] = actions.player_id.map(df_players.set_index("player_id")["jersey_number"])
+
+    # for idx in events[events["event_id"] == e_id].index[:1]:
+    #     print(events.loc[idx-before_margin:idx+after_margin].iloc[:, :-9])#[["event_id", "event_types"]].values)
+    #     print(events.loc[idx-before_margin:idx+after_margin].iloc[:, :-9][["event_id", "relative_event"]].values)
+    # print("== Events after conversion to VERSA ==")
+    # print(actions[actions["original_event_id"] == e_id])
+    # for idx in actions[actions["original_event_id"] == e_id].index[:1]:
+    #     print(actions.loc[idx-before_margin:idx+after_margin])
+    # sadas
+    
+    actions["type_id"] = actions.type_name.apply(lambda x: versaconfig.actiontypes.index(x))
+    actions["result_id"] = actions.result_name.apply(lambda x: versaconfig.results.index(x))
 
     actions = _fix_dribble(actions)
     actions = _fix_clearances(actions)
-    
     actions = _fix_end_location(actions) # interpolate missing end_location
 
-	# 이벤트 병합
-    actions = actions.groupby("period_id").apply(_unify_events).reset_index(drop=True)
-    actions = _drop_foul_won(actions)
-
-    # 방향 벡터 설정
-    actions["dx"] = actions.end_x - actions.start_x 
-    actions["dy"] = actions.end_y - actions.start_y
-
+    actions = actions.reset_index(drop=True)
+    actions['action_id'] = range(len(actions))
+    
     return cast(DataFrame[VERSASchema], actions)
+
+def _fix_results(events: pd.DataFrame) -> pd.Series:
+    events["result_name"] = np.nan
+    
+    for _, period_events in events.groupby("period_id"):
+        for idx, row in period_events.iterrows():
+            type_name = row.event_types.get("event_type", np.nan)
+            outcome = row.event_types.get("outcome", np.nan)
+            
+            if type_name in ["Pass_Freekick", "Shot_Freekick", "Pass_Corner", "Shot_Corner", "Penalty Kick", "Throw-In", "Goal Kick"]:
+                # already defined in events.
+                if pd.isna(outcome):
+                    if idx < len(period_events) - 1:
+                        result_name = "Successful" if row.team_id == period_events.at[idx+1, "team_id"] else "Unsuccessful"
+                    else:
+                        result_name = "Unsuccessful"
+                else:
+                    result_name = outcome
+
+            elif type_name in ["Catch", "Parry"]:
+                # 위 3가지 이벤트는 끝 위치 = 시작 위치 동일
+                result_name = "Successful"
+            elif type_name in ["Own Goal", "Goal Conceded"]:
+                result_name = "Unsuccessful"
+            elif type_name in ["Goal"]:
+                result_name = "Successful"
+            elif type_name in ["Tackle"]:
+                result_name = outcome
+            elif type_name in ["Intervention", "Interception"]:
+                result_name = "Successful"
+            elif type_name in ["Pass Received", "Cross Received", "Ball Received", "Recovery"]:
+                result_name = "Successful"
+            elif type_name in ["Error"]:
+                result_name = "Unsuccessful"
+            elif type_name in ["Foul"]:
+                result_name = "Offside" if outcome == "Offside" else "Unsuccessful"
+            elif type_name in ["Foul Won", "Block", "Pause"]:
+                result_name = "Successful"
+            elif type_name in ["Carry", "Clearance"]:
+                result_name = "Successful"
+            elif type_name in ["Shot", "Pass", "Cross", "Take-On"]:
+                result_name = outcome
+            else:
+                print(f"type_name: {type_name}, outcome: {outcome}")
+                raise ValueError(f"Unexpected value:\n{row}")
+            
+            events.at[idx, "result_name"] = result_name
+            
+    return events["result_name"]
 
 def _fix_end_location(actions):
     for _, period_actions in actions.groupby("period_id"):
@@ -262,6 +301,20 @@ def _find_duel_pairs(events: pd.DataFrame, time_threshold_ms: int = 5000) -> pd.
     events = events.groupby("period_id").apply(_pair_duel_events)
     return events.reset_index(drop=True)
 
+def _get_relative_info(events: pd.DataFrame) -> pd.DataFrame:
+    events["relative_event_id"] = events.relative_event.apply(
+            lambda x: x.get("id") if isinstance(x, dict) else np.nan
+        )
+    for col in ["event_time", "player_id"]:
+        events[f"relative_{col}"] = events.relative_event.apply(
+            lambda x: x.get(col) if isinstance(x, dict) else np.nan
+        )
+    
+    #events = _find_duel_pairs(events) # Duel이벤트를 pair로 묶는 작업 # TODO: remove duel in versa.
+    events = _find_foul_pairs(events) # Foul이벤트를 pair로 묶는 작업
+    
+    return events
+
 def _find_foul_pairs(events: pd.DataFrame, time_threshold_ms: int = 5000) -> pd.DataFrame:
     """
         StatsBomb 데이터의 경우, Foul과 Foul Won이 related_event 정보를 통해 연결되어 있지만, Bepro 데이터의 경우에는 이러한 정보가 존재하지 않음.
@@ -304,8 +357,11 @@ def _find_foul_pairs(events: pd.DataFrame, time_threshold_ms: int = 5000) -> pd.
                       f"{abs(foul_events.at[i, 'event_time'] - foul_won_events.at[j, 'event_time'])} ms "
                       f"\n{pd.concat([foul_events.iloc[[i]], foul_won_events.iloc[[j]]], ignore_index=True)}")
             else:
-                foul_events.at[i, "pair_id"] = foul_won_events.at[j, "event_id"]
-                foul_won_events.at[j, "pair_id"] = foul_events.at[i, "event_id"]
+                foul_events.at[i, "relative_event_id"] = foul_won_events.at[j, "event_id"]
+                foul_won_events.at[j, "relative_event_id"] = foul_events.at[i, "event_id"]
+                                
+                foul_events.at[i, "relative_player_id"] = foul_won_events.at[j, "player_id"]
+                foul_won_events.at[j, "relative_player_id"] = foul_events.at[i, "player_id"]
 
         # Update the original group with paired foul events
         # 주의 사항: 동일한 시점에 발생한 이벤트는 sort_values함수 사용시 순서가 변경될 수 있음
@@ -348,6 +404,21 @@ def _simplify_received_events(df_events: pd.DataFrame) -> pd.DataFrame:
         return others
 
     df_events["event_types"] = df_events["event_types"].apply(simplify_received)
+    
+    return df_events
+
+def _convert_versa_events(df_events: pd.DataFrame) -> pd.DataFrame:
+    df_events["event_types"] = df_events["event_types"].apply(_simplify_foul_events) # 중복해서 기록되는 foul이벤트 정보를 simplify하는 작업
+    df_events = _simplify_received_events(df_events) # 중복해서 기록되는 received이벤트 정보를 simplify하는 작업
+
+    df_events["event_types"] = df_events["event_types"].apply(_convert_setpiece_events) # Pass(or Shot) + Set Piece가 결합된 정보를 simplify하는 작업
+    df_events["event_types"] = df_events["event_types"].apply(_convert_save_events)
+    df_events["event_types"] = df_events["event_types"].apply(_convert_pass_events) # Pass, Cross 이벤트 정보를 분리하는 작업
+    df_events["event_types"] = df_events["event_types"].apply(_convert_carry_events) # Step-in 이벤트 정보를 Carry로 변경하는 작업
+    df_events["event_types"] = df_events["event_types"].apply(_convert_block_events) # Hit / Deflection 이벤트 정보를 Deflection로 변경하는 작업
+    df_events["event_types"] = df_events["event_types"].apply(_convert_ball_received_events) # Ball Received 이벤트를 Recovery로 변경하는 작업
+    df_events["event_types"] = df_events["event_types"].apply(_convert_goal_miss_events) # Low Quality / Off Target 이벤트 정보를 goal miss로 변경하는 작업
+    df_events["event_types"] = df_events["event_types"].apply(_convert_foul_events) # Offside 이벤트 정보를 Foul 이벤트로 변경하는 작
     
     return df_events
 
@@ -424,7 +495,7 @@ def _convert_pass_events(event_types: list) -> list:
         for event in event_types
     ]
 
-def _convert_step_in_events(event_types: list) -> list:
+def _convert_carry_events(event_types: list) -> list:
     """
     Step-in 이벤트를 Carry로 변경
     """
@@ -434,13 +505,13 @@ def _convert_step_in_events(event_types: list) -> list:
         for event in event_types
     ]
 
-def _convert_hit_events(event_types: list) -> list:
+def _convert_block_events(event_types: list) -> list:
     """
     Hit 이벤트를 Deflection로 변경
     """
-
+               
     return [
-        {**event, "event_type": "Deflection"} if event.get("event_type") == "Hit" else event
+        {**event, "event_type": "Block"} if event.get("event_type") in ["Hit", "Deflection"] else event
         for event in event_types
     ]
 
@@ -451,6 +522,28 @@ def _convert_ball_received_events(event_types: list) -> list:
 
     return [
         {**event, "event_type": "Recovery"} if event.get("event_type") == "Ball Received" else event
+        for event in event_types
+    ]
+
+def _convert_foul_events(event_types: list) -> list:
+    """
+    Offside 이벤트 정보를 Foul 이벤트로 변경하는 작업
+    """
+
+    return [
+        {**event, "event_type": "Foul", "outcome": "Offside"} if event.get("event_type") == "Offside" else event
+        for event in event_types
+    ]
+    
+def _convert_goal_miss_events(event_types: list) -> list:
+    """
+    Low Quality / Off Target 이벤트 정보를 goal miss로 변경하는 작업
+    """
+    
+    return [
+        {**event, "outcome": "Goal Miss"} if event.get("outcome") in ["Low Quality Shot"]
+        else {**event, "outcome": "Unsuccessful"} if event.get("outcome") in ["On Target", "Off Target", "Keeper Rush-Out"]
+        else event
         for event in event_types
     ]
 
@@ -481,7 +574,7 @@ def _convert_exception_events(events: pd.DataFrame) -> pd.DataFrame:
     if not except_event2.empty:
         events.loc[except_event2.index, "event_types"] = events.loc[except_event2.index].apply(
                 lambda _: [{'event_type': 'Pass', 'outcome': 'Successful', 'cross': False, 'key_pass': False, 'assist': False}, 
-                          {'event_type': 'Duel', 'sub_event_type': 'Aerial', 'outcome': 'Successful'}, 
+                          #{'event_type': 'Duel', 'sub_event_type': 'Aerial', 'outcome': 'Successful'}, 
                           {'event_type': 'Interception'}], axis=1
         )
         print(f"Exception event fixed: game_id=26705, event_id=47101262\n{events.loc[except_event2.index].event_types.values[0]}")
@@ -495,22 +588,12 @@ def _convert_exception_events(events: pd.DataFrame) -> pd.DataFrame:
     if not except_event3.empty:
         events.loc[except_event3.index, "event_types"] = events.loc[except_event3.index].apply(
                 lambda _: [{'event_type': 'Pass', 'outcome': 'Successful', 'cross': False, 'key_pass': False, 'assist': False}, 
-                          {'event_type': 'Duel', 'sub_event_type': 'Aerial', 'outcome': 'Successful'}, 
+                          #{'event_type': 'Duel', 'sub_event_type': 'Aerial', 'outcome': 'Successful'}, 
                           {'event_type': 'Interception'}], axis=1
         )
         print(f"Exception event fixed: game_id=26558, event_id=38793075\n{events.loc[except_event3.index].event_types.values[0]}")
 
     return events
-
-def _drop_foul_won(df_actions: pd.DataFrame) -> pd.DataFrame:
-    """
-    Foul Won 이벤트 제거
-    """
-    foul_won = df_actions[df_actions['type_name'] == 'Foul Won']
-    if not foul_won.empty:
-        print(f"\nDropping Foul Won actions: {foul_won[PRINT_COLS]}")
-
-    return df_actions[df_actions["type_name"] != "Foul Won"].reset_index(drop=True)
 
 def _drop_advantage(df_actions: pd.DataFrame) -> pd.DataFrame:
     """
@@ -568,7 +651,7 @@ def _parse_event(df_events: pd.DataFrame) -> pd.DataFrame:
     우선순위에 따라 정렬 후 이벤트를 하나씩 분할해
     여러 row로 복제해 주는 함수.
     """
-
+    
     priority_map = versa.priority_map
 
     new_rows = []
@@ -584,7 +667,7 @@ def _parse_event(df_events: pd.DataFrame) -> pd.DataFrame:
             raise ValueError(f"Duplicate priority values found for events: {event_list}")
         
         new_rows.extend([
-            {**row.to_dict(), "type_name": event}
+            {**row.to_dict(), "event_types": event}
             for event in sorted_event_list
         ])
 

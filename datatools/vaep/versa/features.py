@@ -105,6 +105,11 @@ def play_left_to_right(gamestates: GameStates, home_team_id: int) -> GameStates:
     for actions in gamestates:
         actions.loc[away_idx, "start_x"] = versa.config.field_length - actions[away_idx]["start_x"].values
         actions.loc[away_idx, "start_y"] = versa.config.field_width - actions[away_idx]["start_y"].values
+        
+        if "dx" not in actions.columns or "dy" not in actions.columns:
+            actions["dx"] = actions["end_x"] - actions["start_x"]
+            actions["dy"] = actions["end_y"] - actions["start_y"]
+            
         actions.loc[away_idx, "dx"] = -actions[away_idx]["dx"].values
         actions.loc[away_idx, "dy"] = -actions[away_idx]["dy"].values
     return gamestates
@@ -312,7 +317,7 @@ def seq_team(actions: Actions) -> Features:
     teamdf = pd.DataFrame(index=actions.index)
     # home_away컬럼이 True면 홈팀, False면 어웨이팀 string 정보 할당
     teamdf["home_away"] = actions["home_away"].replace({True: "home", False: "away"})
-    
+
     return teamdf
 
 

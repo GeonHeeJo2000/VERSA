@@ -1,2 +1,0 @@
-from .draw_heatmap import HeatmapGenerator
-from .match_probability import ProbabilityPointer

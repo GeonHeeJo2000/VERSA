@@ -19,9 +19,9 @@ from .schema import VERSASchema
 from .config import PRINT_COLS
 
 def convert_to_actions(
-    original_events: pd.DataFrame, 
-    sequences: pd.DataFrame, 
-    home_team_id: int, 
+	original_events: pd.DataFrame, 
+	sequences: pd.DataFrame, 
+	home_team_id: int, 
 	xy_fidelity_version: Optional[int] = None,
 	shot_fidelity_version: Optional[int] = None,
 ) -> DataFrame[VERSASchema]:
@@ -81,16 +81,28 @@ def convert_to_actions(
 	else:
 		assert shot_fidelity_version in [1, 2], "shot_fidelity_version must be 1 or 2"
 
+	# event_id = "d772e230-271f-42ca-ae9e-9625dd99223b"
+	# # print(events[events["event_id"] == event_id])
+	# print(events[events["extra"].apply(lambda x: x.get("ball_recovery", {}).get("recovery_failure", False) == True)])
+	# # print(events[events["extra"].apply(lambda x: x.get("shot", {}).get("type", {}).get("name", None) == "Free Kick")])
+	# for i in events[events["extra"].apply(lambda x: x.get("ball_recovery", {}).get("recovery_failure", False) == True)].index:
+	# 	print(f"\n==== i = {i}, tags = {events.at[i, 'extra']} ====")
+	# 	print(events.loc[i-3:i+7].iloc[:, :13])
+	# 	print(events.loc[i-3:i+7].iloc[:, 13:])
+	# 	for j in range(i-3, i+8):
+	# 		print(f"index {j}: {events.at[j, 'extra']}")
+	# asdas
+
 	# 분석에 필요하지 않은 이벤트 제거: https://github.com/statsbomb/open-data/blob/master/doc/StatsBomb%20Open%20Data%20Specification%20v1.1.pdf
 	# Bad Behaviour: 항의하는 파울 제거
 	events = _clean_events(events, remove_event_types=[
 		"Tactical Shift", "Starting XI", "Half Start", "Half End",
 		"Substitution", "Player Off", "Player On", "Bad Behaviour",
 		"Own Goal For", "Pressure", "Shield", "Error",
-		"Camera On", "Camera off"
+		"Camera On", "Camera off", "Dribbled Past",
 		#, "Injury Stoppage", "Referee Ball-Drop",
 	])
-
+ 
 	# TODO: 어드벤테이지 삭제
 	# advantage를 검출할 foul_committed_advantage 컬럼 정보가 없으므로 임시 제외
 	events = _drop_advantage(events)
@@ -109,21 +121,22 @@ def convert_to_actions(
 	events = _insert_tackle_duels(events)
 
 	# 50/50과 다르게 Duel은 쌍으로 존재하지 않음
-	events = _insert_duels(events)
+	# TODO: remove duel in versa.
+	# events = _insert_duels(events)
 
 	# Own Goal에 의한 Goal Conceded 이벤트 추가
 	events = _insert_goal_conceded(events)
 
 	# Offside 이벤트 추가
 	events = _insert_offside(events)
-
-	# Dribbled Past: Player is dribbled past by opponet
-	# TODO: Dribbled Past is not used in VERSA
-	#events = _change_order_dribble_past(events)
+	
+	# Pause 이벤트 추가: Referee Ball-Drop과 Injury Stoppage 기반으로 삽입
+	events = _convert_pause(events)
 	
 	# Goal keeper 이벤트의 높이 정보 추가 
 	# 이유: Aerial Clearance vs Defensive Line Support 판단에 활용
-	events = _add_goalkeeper_height(events)
+	# TODO: remove Aerial Clearance and Defensive Line Support in versa.
+	# events = _add_goalkeeper_height(events)
 
 	# 'unKnown' 패스의 결과 정보를 명확하게 설정
 	# 이유: Successful / Unsuccessful 판단에 활용
@@ -136,32 +149,15 @@ def convert_to_actions(
 	actions["team_id"] = events.team_id
 	actions["player_id"] = events.player_id
 	actions["type_name"] = events.type
-	# 패스이고, receiver가 있는 경우, receiver 정보를 relative 정보에 설정
-	actions["relative_player_id"] = events.extra.apply(
-		lambda x: x.get("pass", {}).get("recipient", {}).get("id", None)
-	)
-
-	# receive 이벤트 id
-	actions["relative_id"] = events.apply(
-		lambda row: _get_receive_event_id(row, events),
-		axis=1
-	)
-
-	# receive 이벤트 시간
-	actions["relative_time_seconds"] = actions.apply(
-		lambda row: actions[actions["original_event_id"] == row["relative_id"]]["time_seconds"].values[0]
-		if pd.notna(row["relative_id"]) else None,
-		axis=1
-	)
-	
+ 
 	# related_events컬럼 값과 매핑되는 이벤트의 정보로 reactor_player_id와 reactor_team_id 컬럼 추가
 	# 매칭 이벤트: Duel, 50/50, Own Goal Against/For, Foul Committed/Won
-	actions[["pair_id", "reactor_player_id", "reactor_team_id"]] = pd.DataFrame(
-		events.apply(lambda row: _get_reactor_info(row, events), axis=1).tolist(),
+	actions[["relative_event_id", "relative_time_seconds", "relative_team_id", "relative_player_id"]] = pd.DataFrame(
+		events.apply(lambda row: _get_relative_info(row, events), axis=1).tolist(),
 		index=events.index,
 	)
-
-	# end_location 생성
+ 
+	# pass, shot, carry end location
 	end_location = events.apply(_get_end_location, axis=1)
 
 	# convert StatsBomb coordinates to versa coordinates
@@ -181,39 +177,34 @@ def convert_to_actions(
 		end_location.loc[events.type != "Shot"],
 		shot_fidelity_version,
 	)
-
+	
 	# statsbomb 이벤트 유형을 VERSA 액션 유형으로 변환
 	actions[["type_name", "result_name"]] = events.apply(
 		lambda row: _parse_event(row), axis=1, result_type="expand"
-	)
-
+	)	
+	
 	# parsing 후 삭제해야 할 이벤트를 제거. parsing 과정까지 필요했기 때문에 사전에 제거하지 않음
 	# 주의 사항: type_name 기반으로 필터링을 진행하기 때문에 가장 마지막에 event정보를 사용해야 함 (먼저 제거하면 events과 actions의 인덱스가 맞지 않음)
-	actions = actions[~actions['type_name'].isin(["Delete", "Dribbled Past"])].reset_index(drop=True)
-	actions["type_id"] = actions["type_name"].apply(lambda x: versaconfig.actiontypes.index(x))
+	actions = actions[actions.type_name != "Delete"].reset_index(drop=True)
+	actions = actions.groupby("period_id").apply(_unify_events).reset_index(drop=True) # 이벤트 병합
+	
+	actions["type_id"] = actions.type_name.apply(lambda x: versaconfig.actiontypes.index(x))
+	actions["result_id"] = actions.result_name.apply(lambda x: versaconfig.results.index(x))
 
-	#Debug: print surrounding events
-	#surround_events = get_surrounding_statsbomb_events(events, ["0572623d-2392-4466-b745-39e75af8ddc5"], prev_range=3, next_range=5)
-	#print("\n=== Surrounding Events ===")
-	#print(surround_events)
-	#for idx in surround_events.index:
-	#	print(f'({idx}): {surround_events.at[idx, "extra"]}')
-
+	#Debug: print surrounding events	
+	# if not surround_events.empty:
+	# 	print("\n=== Surrounding Events ===")
+	# 	print(events[events["event_id"].isin(["a2d63307-476f-40f3-a286-ca071b05716f", "328581a4-88d9-47bc-b0ee-cd9044975497"])])
+	# 	for idx in surround_events.index:
+	# 		print(f'({idx}): {surround_events.at[idx, "extra"]}')
+			
 	# 홈팀과 원정팀 플레이 방향 고정: 홈팀은 아래에서 위로, 원정팀은 위에서 아래로
 	actions = _fix_direction_of_play(actions, home_team_id)
 
 	# clearance 끝 위치 수정: 끝 위치가 기록된 데이터셋은 pass, shot, carry뿐이므로 별도로 clearance 끝 위치도 보간함
 	actions = _fix_clearances(actions)
 
-	# 이벤트 병합
-	actions = actions.groupby("period_id").apply(_unify_events).reset_index(drop=True)
-	actions = _drop_foul_won(actions)
-	
-	# 방향 벡터 설정
-	actions["dx"] = actions.end_x - actions.start_x
-	actions["dy"] = actions.end_y - actions.start_y
-
-	actions.reset_index(drop=True, inplace=True)
+	actions = actions.reset_index(drop=True)
 	actions['action_id'] = range(len(actions))
 
 	return cast(DataFrame[VERSASchema], actions)
@@ -221,48 +212,45 @@ def convert_to_actions(
 Location = tuple[float, float]
 
 def _drop_foul_won(df_actions: pd.DataFrame) -> pd.DataFrame:
-    """
-    Foul Won 이벤트 제거
-    """
-    foul_won = df_actions[df_actions['type_name'] == 'Foul Won']
-    if not foul_won.empty:
-        print(f"\nDropping Foul Won actions: {foul_won[PRINT_COLS]}")
+	"""
+	Foul Won 이벤트 제거
+	"""
+	foul_won = df_actions[df_actions['type_name'] == 'Foul Won']
+	if not foul_won.empty:
+		print(f"\nDropping Foul Won actions: {foul_won[PRINT_COLS]}")
 
-    return df_actions[df_actions["type_name"] != "Foul Won"].reset_index(drop=True)
+	return df_actions[df_actions["type_name"] != "Foul Won"].reset_index(drop=True)
 
 # relative 정보 설정
-def _get_receive_event_id(row, events):
-	receiver_id = row.get("extra", {}).get("pass", {}).get("recipient", {}).get("id", None)
-
-	# related_event_id: receiver 정보를 기록하는 컬럼
-	if not isinstance(row.related_events, list) or receiver_id is None:
-		return np.nan
+def _get_relative_info(row, events):
+	relative_event_id, relative_time_seconds = np.nan, np.nan
+	relative_team_id, relative_player_id = np.nan, np.nan
 	
-	for event_id in row.related_events:  # 관련 이벤트 순회
-		related_event = events[events["event_id"] == event_id]
+	if row.type == "Pass":
+		related_event = events[
+			(events["event_id"].isin(row.related_events)) & # include related events. 
+			(events["type"] == "Ball Receipt*") & # related event must be Ball Receipt*
+			(events["player_id"] == row.get("extra", {}).get("pass", {}).get("recipient", {}).get("id", None)) # related event player_id must match pass recipient id
+		]
+	# elif row.type in ["Duel", "50/50"]: # TODO: remove duel in versa.
+		# related_event = events[
+		# 	(events["event_id"].isin(row.related_events)) &
+		# 	(events["type"] == row.type)
+		# ]
+	elif row.type in ["Foul Committed", "Foul Won"]: # Foul Committed - Foul Won pair
+		related_event = events[
+			(events["event_id"].isin(row.related_events)) &
+			(events["type"].isin(["Foul Committed", "Foul Won"]))
+		]
+	else:
+		related_event = pd.DataFrame()
+		pass
 
-		if not related_event.empty and related_event["type"].values[0] == "Ball Receipt*":
-			return event_id  # 첫 번째 발견된 'Ball Receipt*' 이벤트의 id 반환
+	if not related_event.empty:
+		relative_event_id, relative_team_id, relative_player_id = related_event[["event_id", "team_id", "player_id"]].values[0]
+		relative_time_seconds = pd.to_timedelta(related_event.timestamp).dt.total_seconds().values[0]
 
-	return np.nan
-
-# reactor 정보 설정
-def _get_reactor_info(row, events):
-	if row.type in ["Duel", "50/50"]:
-		related_event = next((
-			events[events["event_id"] == eid] for eid in row.related_events if not events[events["event_id"] == eid].empty and events[events["event_id"] == eid].type.values[0] == row.type
-		), None)
-
-		if related_event is not None:
-			return related_event.event_id.values[0], related_event.player_id.values[0], related_event.team_id.values[0]
-	elif row["type"] in ["Foul Committed", "Foul Won"]:
-		related_event = next((
-			events[events["event_id"] == eid] for eid in row.related_events if not events[events["event_id"] == eid].empty and events[events["event_id"] == eid].type.values[0] in ["Foul Committed", "Foul Won"]
-		), None)
-
-		if related_event is not None:
-			return related_event.event_id.values[0], related_event.player_id.values[0], related_event.team_id.values[0]
-	return np.nan, np.nan, np.nan
+	return relative_event_id, relative_time_seconds, relative_team_id, relative_player_id
 
 def _clean_events(df_events: pd.DataFrame, remove_event_types: list[str]) -> pd.DataFrame:
 	"""
@@ -529,8 +517,8 @@ def _insert_offside(df_events: pd.DataFrame) -> pd.DataFrame:
 	].copy()
 
 	if not df_events_offside_pass.empty:
-		df_events_offside_pass["type"] = "Offside"
-		df_events_offside_pass["extra"] = [{} for _ in range(len(df_events_offside_pass))]
+		df_events_offside_pass["type"] = "Foul Committed" # "Offside"
+		df_events_offside_pass["extra"] = [{"foul_committed": {"card": {"name": "Offside"}}} for _ in range(len(df_events_offside_pass))] # [{} for _ in range(len(df_events_offside_pass))]
 		df_events_offside_pass["related_events"] = [[] for _ in range(len(df_events_offside_pass))]
 
 		df_events = pd.concat([df_events, df_events_offside_pass], ignore_index=True)
@@ -539,6 +527,37 @@ def _insert_offside(df_events: pd.DataFrame) -> pd.DataFrame:
 
 	return df_events
 
+def _convert_pause(df_events: pd.DataFrame, diff_index_threshold = 5) -> pd.DataFrame:
+	"""
+		Referee Ball-Drop: 심판이 공을 떨어뜨려 경기를 재개하는 경우
+  		Injury Stoppage: 부상으로 인한 경기 중단의 경우, Pause 이벤트로 기록
+
+		두 이벤트는 동시에 발생할 수도 있으며, 독립적으로 발생할 수도 있음
+		i) Injury Stoppage + Referee Ball-Drop: 부상으로 인한 경기 중단이 발생하고, 심판이 공을 떨어뜨려 경기를 재개하는 경우
+		ii) Injurt Stoppage + (camera on): 부상으로 인한 경기 중단이 발생하지만, 심판이 공을 떨어뜨려 경기를 재개하지 않는 이벤트는 생략된 경우 (카메라에 잡히지 않음)
+		iii) Referee Ball-Drop: 부상 외 경기가 중단되는 상황 (관중 난입 등)
+  
+		3가지 모두 PAUSE로 변환되지만, i)의 경우에는 1회 Pause 이벤트만 변환되도록 함
+  
+	"""
+	
+	def is_pause(x: dict) -> bool:  
+		return x.get("type") in ["Injury Stoppage", "Referee Ball-Drop"]
+
+	df_events_pause = df_events[df_events.apply(is_pause, axis=1)].copy()
+
+	if not df_events_pause.empty:
+		df_events_pause["type"] = "Pause"
+		is_first_pause = df_events_pause.index.to_series().diff().fillna(diff_index_threshold + 1) > diff_index_threshold # 연속된 Pause 이벤트 중 첫 번째 이벤트만 변환
+		df_events_pause = df_events_pause[is_first_pause]
+
+		df_events = pd.concat([df_events, df_events_pause], ignore_index=True)
+		df_events = df_events.sort_values(["period_id", "timestamp", "index"], kind="mergesort")
+		df_events = df_events.reset_index(drop=True)
+  
+	return df_events
+		
+	
 def _add_goalkeeper_height(df_events: pd.DataFrame) -> pd.DataFrame:
 	"""Insert paired duel actions.
 
@@ -739,37 +758,36 @@ def _parse_event(row: pd.Series) -> tuple[int, str, str]:
 		"Foul Committed": _parse_foul_committed_event,
 		"Foul Won": _parse_foul_won_event,
 		"Duel": _parse_duel_event,
+		"Tackle": _parse_tackle_event,
 		"Interception": _parse_interception_event,
 		"Shot": _parse_shot_event,
 		"Own Goal Against": _parse_own_goal_event,
 		"Goal Keeper": _parse_goalkeeper_event,
 		"Clearance": _parse_clearance_event,
-		"Miscontrol": _parse_miscontrol_event,
+		"Miscontrol": _parse_miscontrol_event, # convert miscontrol to Error in versa.
 		"Block": _parse_block_event,
-		"Offside": _parse_offiside_event,
+		#"Offside": _parse_offiside_event, # replace offside event with foul committed with offside card
 		"Ball Receipt*": _parse_ball_receipt_event,
 		"Ball Recovery": _parse_ball_recovery_event,
-		"Dribbled Past": _parse_dribble_past_event,
-		"Injury Stoppage": _parse_pause_event,
-		"Referee Ball-Drop": _parse_pause_event,
-		"50/50": _parse_50_50_duel_event,
-		"Shield": _parse_shield_event,
+		#"Dribbled Past": _parse_dribble_past_event, # remove dribble past in versa.
+		# "Injury Stoppage": _parse_pause_event,
+		# "Referee Ball-Drop": _parse_pause_event,
+		"Pause": _parse_pause_event,
+		#"50/50": _parse_50_50_duel_event, # remove 50/50 duel in versa.
+		#"Shield": _parse_shield_event, # remove shield in versa.
 		"Bad Behaviour": _parse_bad_behaviour_event,
-		"Pressure": _parse_pressure_event,
-		"Tackle": _parse_tackle_event,
-		"Dispossessed": _parse_dispossessed_event,
+		#"Pressure": _parse_pressure_event, # remove pressure in versa.
+		#"Dispossessed": _parse_dispossessed_event, # remove dispossessed in versa.
 	}
 
 	# 해당 이벤트 유형에 맞는 파서 함수 호출
 	parser = events_mapping.get(t, _parse_event_as_non_action)
 	a, r, b = parser(row)
 
-	return a, r
-	return a, r, b
-
-
+	return a, r # return a, r, b
+	
 def _parse_event_as_non_action(row: pd.Series) -> tuple[str, str, str]:
-	a = row["type"]
+	a = "Delete"
 	r = None
 	b = "foot"
 	return a, r, b
@@ -851,6 +869,8 @@ def _parse_foul_committed_event(row: pd.Series) -> tuple[str, str, str]:
 		r = "Second_Yellow_Card"
 	elif outcome == "Red Card":
 		r = "Direct_Red_Card"
+	elif outcome == "Offside":
+		r = "Offside"
 	else:
 		r = "Unsuccessful" # 경고나 퇴장이 없는 경우, fail로 간주
 
@@ -860,13 +880,13 @@ def _parse_foul_committed_event(row: pd.Series) -> tuple[str, str, str]:
 
 def _parse_foul_won_event(row: pd.Series) -> tuple[str, str, str]:
 	a = "Foul Won"
-	r = None
+	r = "Successful" 
 	b = "foot"
 	return a, r, b
 
 def _parse_duel_event(row: pd.Series) -> tuple[str, str, str]:
-	a = "Duel"
-
+	a = "Delete" # "Duel" # TODO: remove duel in versa.
+	
 	duel_type = row.extra.get("duel", {}).get("type", {}).get("name", None)
 	outcome = row.extra.get("duel", {}).get("outcome", {}).get("name", None)
 	if outcome in ["Success In Play", "Success Out", "Success", "Won"]:
@@ -885,10 +905,25 @@ def _parse_duel_event(row: pd.Series) -> tuple[str, str, str]:
 	b = "foot"
 	return a, r, b
 
+def _parse_tackle_event(row: pd.Series) -> tuple[str, str, str]:
+	a = "Tackle"
+
+	outcome = row.extra.get("duel", {}).get("outcome", {}).get("name", None)
+	if outcome in ["Success In Play", "Success Out", "Won", "Created Loose Ball", 'Lost Out']:
+		# spadl과 차이점: 'Lost Out'이 Successful로 간주.
+		# Lost Out 또한 loose ball를 만들고 그 결과가 Out이므로, Successful로 간주
+		r = "Successful"
+	elif outcome in ['Lost In Play']: # loose ball을 만든 경우
+		r = "Unsuccessful"
+	else:
+		raise ValueError(f"Unknown tackle outcome: {outcome}")
+	b = "foot"
+	return a, r, b
+
 def _parse_interception_event(row: pd.Series) -> tuple[str, str, str]:
 	outcome = row.extra.get("interception", {}).get("outcome", {}).get("name", None)
 	if outcome in ["Lost In Play", "Lost Out", "Lost"]:
-		a = "Delete" # Unsuccessful인 경우, 삭제: VERSA에서 공을 빼앗지 못한 Interception은 사용x
+		a = "Delete" # Unsuccessful인 경우, 삭제: VERSA에서 공을 빼앗지 못한 Interception은 사용하지 않음
 		r = "Unsuccessful"
 	elif outcome in ["Success", "Won"]:
 		a = "Interception"
@@ -903,7 +938,6 @@ def _parse_interception_event(row: pd.Series) -> tuple[str, str, str]:
 	return a, r, b
 
 def _parse_shot_event(row: pd.Series) -> tuple[str, str, str]:
-	# 슛 유형
 	shot_type = row.extra.get("shot", {}).get("type", {}).get("name", None)
 	if shot_type == "Free Kick":
 		a = "Shot_Freekick"
@@ -914,21 +948,20 @@ def _parse_shot_event(row: pd.Series) -> tuple[str, str, str]:
 	elif shot_type == "Open Play":
 		a = "Shot"
 	elif shot_type == "Kick Off":
-		a = "Shot" # 현대 축구에서 킥오프 시 바로 슛을 시도하는 경우가 있으므로 Shot으로 간주
+		a = "Shot" # 킥오프 시 바로 슛을 시도하는 경우가 있으므로 Shot으로 간주
 	else:
 		raise ValueError(f"Unknown shot type: {shot_type}")
 	
-	# 슛 결과
 	outcome = row.extra.get("shot", {}).get("outcome", {}).get("name", None)
 	if  outcome == "Goal":
 		r = "Goal"
-	elif outcome in ["Wayward", "Off T"]:
-		r = "Low Quality Shot" # Goal Miss 추가됨
+	elif outcome in ["Wayward"]:
+		r = "Goal Miss" # "Low Quality Shot" # Goal Miss 추가됨 # TODO: rename Goal Miss to Off Target in versa
 	elif outcome in ["Post", "Saved to Post"]:
-		r = "Off Target" # Goal Post 추가됨
+		r = "Goal Miss" #"Off Target" # Goal Post 추가됨  # TODO: rename Goal Miss to Off Target in versa
 	elif outcome == "Blocked":
 		r = "Blocked"
-	elif outcome in ["Saved", "Saved Off Target"]:
+	elif outcome in ["Saved", "Saved Off Target", "Off T"]:  # TODO: rename Off T to Unsuccessful in versa
 		r = "Unsuccessful"
 	else:
 		raise ValueError(f"Unknown shot outcome: {outcome}")
@@ -950,7 +983,7 @@ def _parse_shot_event(row: pd.Series) -> tuple[str, str, str]:
 
 def _parse_own_goal_event(row: pd.Series) -> tuple[str, str, str]:
 	a = "Own Goal"
-	r = None
+	r = "Unsuccessful" 
 	b = "foot"
 	return a, r, b
 
@@ -964,52 +997,57 @@ def _parse_goalkeeper_event(row: pd.Series) -> tuple[str, str, str]:
 	
 	if goalkeeper_type in ["Goal Conceded", "Penalty Conceded"]:
 		a = "Goal Conceded"
-		r = None
+		r = "Unsuccessful"
 	elif goalkeeper_type == "Collected":
 		if outcome in ["Success", "Collected Twice"]:
 			a = "Catch"
-			r = None # Catch is always successful
-		elif outcome == "Fail":
-			a = "Aerial Clearance" if height == "High Pass" else "Defensive Line Support"
+			r = "Successful" # Catch is always successful
+		elif outcome == "Fail": # TODO: remove Aerial Clearance and Defensive Line Support in versa.
+			a = "Delete" #"Aerial Clearance" if height == "High Pass" else "Defensive Line Support"
 			r = "Unsuccessful"
 		else:
 			raise ValueError(f"Unknown goalkeeper outcome in Collected: {outcome}")
-	elif goalkeeper_type == "Keeper Sweeper":
-		a = "Defensive Line Support"
+	elif goalkeeper_type == "Keeper Sweeper": # TODO: remove Aerial Clearance and Defensive Line Support in versa.
+		a = "Delete" #"Defensive Line Support"
 		r = "Successful" # Claim의 경우, Defensive Line Support + Recovery 성격을 띄지만, 정확한 공의 소유이후 액션을 구분하기 위해 versa 필요
 	elif goalkeeper_type == "Penalty Saved":
 		if outcome in ["Success", "Saved Twice"]:
 			a = "Catch"
-			r = None # Catch is always successful
+			r = "Successful" # Catch is always successful
 		elif outcome in ['In Play Danger', 'In Play Safe', 'Touched Out']:
 			a = "Parry"
-			r = None # Parry is always successful
+			r = "Successful" # Parry is always successful
 		else:
 			raise ValueError(f"Unknown goalkeeper outcome in Penalty Saved: {outcome}")
 	elif goalkeeper_type == "Punch":
 		if outcome in ["Success", "In Play Danger", "In Play Safe", "Punched out"]:
 			a = "Parry"
-			r = None # Parry is always successful
-		elif outcome == "Fail":
-			a = "Aerial Clearance" if height == "High Pass" else "Defensive Line Support"
+			r = "Successful" # Parry is always successful
+		elif outcome == "Fail": # TODO: remove Aerial Clearance and Defensive Line Support in versa.
+			a = "Delete" #"Aerial Clearance" if height == "High Pass" else "Defensive Line Support"
 			r = "Unsuccessful"
 		else:
 			raise ValueError(f"Unknown goalkeeper outcome in Punch: {outcome}")
 	elif goalkeeper_type == "Penalty Saved To Post":
 		a = "Parry"
-		r = None # Parry is always successful
+		r = "Successful" # Parry is always successful
 	elif goalkeeper_type in ["Save", "Saved to Post", "Shot Saved", "Shot Saved Off Target", "Shot Saved to Post"]:
 		if outcome in ["Success", "Saved Twice"]:
 			a = "Catch"
-			r = None # Catch is always successful
+			r = "Successful" # Catch is always successful
 		elif outcome in ["In Play Danger", "In Play Safe", "Touched Out"]:
 			a = "Parry"
-			r = None # Parry is always successful
+			r = "Successful" # Parry is always successful
 		else:
 			raise ValueError(f"Unknown goalkeeper outcome in Save: {outcome}")
 	elif goalkeeper_type == "Smother":
 		a = "Tackle"
-		r = "Successful"
+		if outcome in ["Success", "Won", "Success In Play", "Success Out", "Lost Out"]:
+			r = "Successful"
+		elif outcome in ["Lost", "Lost In Play"]:
+			r = "Unsuccessful"
+		else:
+			raise ValueError(f"Unknown goalkeeper outcome in Smother: {outcome}")
 	elif goalkeeper_type == "Shot Faced":
 		a = "Delete" # 골키퍼가 stop한 것 뿐이므로, 삭제
 		r = None
@@ -1033,7 +1071,7 @@ def _parse_goalkeeper_event(row: pd.Series) -> tuple[str, str, str]:
 
 def _parse_clearance_event(row: pd.Series) -> tuple[str, str, str]:
 	a = "Clearance"
-	r = None
+	r = "Successful"
 	body_part = row.extra.get("clearance", {}).get("body_part", {}).get("name", None)
 
 	if body_part is None:
@@ -1053,14 +1091,14 @@ def _parse_clearance_event(row: pd.Series) -> tuple[str, str, str]:
 
 def _parse_miscontrol_event(row: pd.Series) -> tuple[str, str, str]:
 	a = "Error"
-	r = None
+	r = "Unsuccessful"
 	b = "foot"
 	return a, r, b
 
 def _parse_block_event(row: pd.Series) -> tuple[str, str, str]:
 	deflection_bool = row.extra.get("block", {}).get("deflection", False)
-	a = "Deflection" if deflection_bool else "Block"
-	r = None
+	a = "Block" # "Deflection" if deflection_bool else "Block" # TODO: merge Deflection into Block in versa.
+	r = "Successful"
 	b = "foot"
 	return a, r, b
 
@@ -1077,15 +1115,16 @@ def _parse_ball_receipt_event(row: pd.Series) -> tuple[str, str, str]:
 	# Statsbomb don't record 'Ball Received' in Bepro format
 	a = "Delete" if outcome == "Incomplete" else "Pass Received"
 	b = "foot"  # 신체 부위 기본값
-	r = None    # receive is always successful in versa format
+	r = "Successful"    # receive is always successful in versa format
 	return a, r, b
 
 def _parse_ball_recovery_event(row: pd.Series) -> tuple[str, str, str]:
 	# if recovery failed, we treat it as a non-action
 	recovery_failure = row.extra.get("ball_recovery", {}).get("recovery_failure", False)
 
-	a = "Delete" if recovery_failure else "Recovery"
-	r = None # recovery is always successful in versa format
+	# a = "Delete" if recovery_failure else "Recovery" # 실패한 볼 회수도 소유권에 영향을 미치므로 DELETE -> Error로 변경
+	a = "Error" if recovery_failure else "Recovery" # 실패한 볼 회수도 소유권에 영향을 미치므로 DELETE -> Error로 변경
+	r = "Unsuccessful" if recovery_failure else "Successful"
 	b = "foot"
 	return a, r, b
 
@@ -1097,7 +1136,7 @@ def _parse_dribble_past_event(row: pd.Series) -> tuple[str, str, str]:
 
 def _parse_pause_event(row: pd.Series) -> tuple[str, str, str]:
 	a = "Pause"
-	r = None
+	r = "Successful" 
 	b = "other"
 	return a, r, b
 
@@ -1141,21 +1180,6 @@ def _parse_bad_behaviour_event(row: pd.Series) -> tuple[str, str, str]:
 def _parse_pressure_event(row: pd.Series) -> tuple[str, str, str]:
 	a = "Pressure"
 	r = None
-	b = "foot"
-	return a, r, b
-
-def _parse_tackle_event(row: pd.Series) -> tuple[str, str, str]:
-	a = "Tackle"
-
-	outcome = row.extra.get("duel", {}).get("outcome", {}).get("name", None)
-	if outcome in ["Success In Play", "Success Out", "Won", "Created Loose Ball", 'Lost Out']:
-		# spadl과 차이점: 'Lost Out'이 Successful로 간주.
-		# Lost Out 또한 loose ball를 만들고 그 결과가 Out이므로, Successful로 간주
-		r = "Successful"
-	elif outcome in ['Lost In Play']: # loose ball을 만든 경우
-		r = "Unsuccessful"
-	else:
-		raise ValueError(f"Unknown tackle outcome: {outcome}")
 	b = "foot"
 	return a, r, b
 

@@ -1,3 +1,15 @@
-from .model import SequenceBackbone, SequenceBinaryLightning
+from .model import (
+    CorrectionSeq2SeqLightning,
+    CorrectionSeq2SeqModel,
+    SequenceBinaryLightning,
+    UnifiedSequenceModel,
+    UnifiedSequenceLightning,
+)
 
-__all__ = ["SequenceBackbone", "SequenceBinaryLightning"]
+__all__ = [
+    "CorrectionSeq2SeqLightning",
+    "CorrectionSeq2SeqModel",
+    "SequenceBinaryLightning",
+    "UnifiedSequenceModel",
+    "UnifiedSequenceLightning",
+]

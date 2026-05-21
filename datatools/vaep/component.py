@@ -6,22 +6,21 @@ import torch
 
 import xgboost
 import catboost
-
 from tqdm import tqdm
 
 from sklearn.metrics import (
-    precision_score, 
+    precision_score,
     recall_score,
-    brier_score_loss, 
-    roc_auc_score, 
-    log_loss, 
+    brier_score_loss,
+    roc_auc_score,
+    log_loss,
     f1_score,
 )
 
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 from torch.utils.data import DataLoader, WeightedRandomSampler
-
+from tabpfn import TabPFNClassifier
 from torchmetrics.classification import BinaryCalibrationError
 from sklearn.preprocessing import StandardScaler
 from sklearn.calibration import CalibratedClassifierCV
@@ -39,7 +38,13 @@ from model.pytorch_tabular.config import DataConfig, OptimizerConfig, TrainerCon
 from model.pytorch_tabular.models.common.heads import LinearHeadConfig
 from model.pytorch_tabular.utils import get_balanced_sampler, get_class_weighted_cross_entropy
 
-from model.sequence import SequenceBackbone, SequenceBinaryLightning
+from model.sequence import (
+    CorrectionSeq2SeqLightning,
+    CorrectionSeq2SeqModel,
+    SequenceBinaryLightning,
+    UnifiedSequenceModel,
+    UnifiedSequenceLightning,
+)
 class Binary_Component():
     """The pass selection component.
 
@@ -48,579 +53,326 @@ class Binary_Component():
     """
 
     component_name = "VAEP"
+    
+    def __init__(
+        self,
+        model,
+        params,
+    ):
+        self.model = None 
+        self.model_cls = model # model instance
+        self.params = params
 
+    def test(self, dataset):
+        test_X, test_Y = dataset.X, dataset.Y
+
+        preds = [p[1] for p in self.model.predict_proba(test_X)]
+        metrics = self._get_metrics(test_Y, preds)
+
+        return metrics
+
+    def predict(self, dataset):
+        test_X, _ = dataset.X, dataset.Y
+
+        preds = [p[1] for p in self.model.predict_proba(test_X)]
+        Y_hat = pd.DataFrame(
+            preds, 
+            index=test_X.index, columns=[getattr(dataset, "label", "label")]
+        )
+
+        return Y_hat
+    
     def _get_metrics(self, y, y_hat):
+        y = pd.Series(y).astype(float)
+        y_hat = pd.Series(y_hat).astype(float)
 
         bce_l1 = BinaryCalibrationError(n_bins=10,norm='l1')
-        return {
-            "precision": precision_score(y, y_hat > 0.5),
-            "recall": recall_score(y, y_hat > 0.5),
-            "f1": f1_score(y, y_hat > 0.5),
-            "log_loss": log_loss(y, y_hat),
+        metrics = {
+            "precision": precision_score(y, y_hat > 0.5, zero_division=0),
+            "recall": recall_score(y, y_hat > 0.5, zero_division=0),
+            "f1": f1_score(y, y_hat > 0.5, zero_division=0),
+            "log_loss": log_loss(y, y_hat, labels=[0, 1]),
             "brier": brier_score_loss(y, y_hat),
-            "AUC": roc_auc_score(y, y_hat),
             "ECE": bce_l1(torch.Tensor(y_hat.to_numpy()), torch.Tensor(y.to_numpy())).item(),
+            "AUC": roc_auc_score(y, y_hat),
         }
+        return metrics
 
 class XGBoostComponent(Binary_Component):
     """A XGBoost model based on handcrafted features."""
-        
-    def __init__(
-        self,
-        model: xgboost.XGBClassifier,
-        params,
-    ):
-        self.models = {}
-        self.model = model # model instance
-        self.params = params
-        self.tasks = None
 
     def train(self, train_dataset, valid_dataset):
-        self.tasks = [train_dataset.score_label, train_dataset.concede_label]
+        train_X, train_Y = train_dataset.X, train_dataset.Y
+        valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
 
-        train_X, train_Y = train_dataset.items, train_dataset.targets
-        valid_X, valid_Y = valid_dataset.items, valid_dataset.targets
+        #clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
+        clf = self.model_cls(**self.params["ModelConfig"]) # new instance
+        clf.fit(train_X, train_Y, eval_set=[(valid_X, valid_Y)])
+        self.model = clf
 
-        for col in tqdm(self.tasks, desc="Train a model(XGBoost)"):
-            clf = CalibratedClassifierCV(self.model(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)  
-            #clf = self.model(**self.params["ModelConfig"]) # new instance
-            clf.fit(train_X, train_Y[col], eval_set=[(valid_X, valid_Y[col])])
-            self.models[col] = clf
- 
         return None
 
-    def test(self, dataset):
-        test_X, test_Y = dataset.items, dataset.targets
-
-        metrics = {}
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Test a model(XGBoost)"):
-            Y_hat[col] = [p[1] for p in self.models[col].predict_proba(test_X)]
-            metrics[col] = self._get_metrics(test_Y[col], Y_hat[col])
-
-        return metrics
-
-    def predict(self, dataset):
-        test_X, test_Y = dataset.items, dataset.targets
-
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Predict a model(XGBoost)"):
-            Y_hat[col] = [p[1] for p in self.models[col].predict_proba(test_X)]
-
-        return Y_hat
-    
 class CatBoostComponent(Binary_Component):
-
-    """A XGBoost model based on handcrafted features."""
-        
-    def __init__(
-        self,
-        model: catboost.CatBoostClassifier,
-        params,
-    ):
-        
-        self.models = {}
-        self.model = model # model instance
-        self.params = params
-        self.task = None
+    """A CatBoost model based on handcrafted features."""
 
     def train(self, train_dataset, valid_dataset):
-        self.tasks = [train_dataset.score_label, train_dataset.concede_label]
         categorical_cols = train_dataset.categorical_cols
 
-        train_X, train_Y = train_dataset.items, train_dataset.targets
-        valid_X, valid_Y = valid_dataset.items, valid_dataset.targets
+        train_X, train_Y = train_dataset.X, train_dataset.Y
+        valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
 
-        for col in tqdm(self.tasks, desc="Train a model(CatBoost)"):
-            clf = CalibratedClassifierCV(self.model(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)  
-            #print("clf :", clf)
-            #clf = self.model(**self.params["ModelConfig"])
-            clf.fit(train_X, train_Y[col], eval_set=[(valid_X, valid_Y[col])],
-                      cat_features=categorical_cols, use_best_model=True)
-
-            self.models[col] = clf
+        #clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
+        clf = self.model_cls(**self.params["ModelConfig"])
+        clf.fit(train_X, train_Y, eval_set=[(valid_X, valid_Y)],
+                    cat_features=categorical_cols, use_best_model=True)
+        self.model = clf
 
         return None
 
-    def test(self, test_dataset):
-        test_X, test_Y = test_dataset.items, test_dataset.targets
-
-        metrics = {}
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Test a model(CatBoost)"):
-            Y_hat[col] = [p[1] for p in self.models[col].predict_proba(test_X)]
-            metrics[col] = self._get_metrics(test_Y[col], Y_hat[col])
-
-        return metrics
-    
-    def predict(self, dataset):
-        test_X, test_Y = dataset.items, dataset.targets
-
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Predict a model(CatBoost)"):
-            Y_hat[col] = [p[1] for p in self.models[col].predict_proba(test_X)]
-
-        return Y_hat
-
-from tabpfn import TabPFNClassifier
 class TabPFNComponent(Binary_Component):
     """A TabPFN model based on handcrafted features."""
-        
-    def __init__(
-        self,
-        model,
-        params,
-    ):
-        self.models = {}
-        self.model = model # model instance
-        self.params = params
-        self.task = None
 
     def train(self, train_dataset, valid_dataset):
-        self.tasks = [train_dataset.score_label, train_dataset.concede_label]
         categorical_cols = train_dataset.categorical_cols
 
-        train_X, train_Y = train_dataset.items, train_dataset.targets
-        valid_X, valid_Y = valid_dataset.items, valid_dataset.targets
+        train_X, train_Y = train_dataset.X, train_dataset.Y
+        valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
 
-        for col in tqdm(self.tasks, desc="Train a model(TabPFN)"):
-            #clf = CalibratedClassifierCV(self.model(**self.params), method='isotonic', cv=5, ensemble=True)  
-            #print("clf :", clf)
-            clf = self.model(ignore_pretraining_limits=True) 
-            clf.fit(train_X, train_Y[col])
-
-            self.models[col] = clf
+        #clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
+        clf = self.model_cls(ignore_pretraining_limits=True)
+        clf.fit(train_X, train_Y)
+        self.model = clf
 
         return None
 
-    def test(self, test_dataset):
-        test_X, test_Y = test_dataset.items, test_dataset.targets
-
-        metrics = {}
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Test a model(CatBoost)"):
-            Y_hat[col] = [p[1] for p in self.models[col].predict_proba(test_X)]
-            metrics[col] = self._get_metrics(test_Y[col], Y_hat[col])
-
-        return metrics
-    
-    def predict(self, dataset):
-        test_X, test_Y = dataset.items, dataset.targets
-
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Predict a model(CatBoost)"):
-            Y_hat[col] = [p[1] for p in self.models[col].predict_proba(test_X)]
-
-        return Y_hat
-
-
-class PytorchFMComponent(Binary_Component):
-    '''https://github.com/rixwew/pytorch-fm'''
-
-    def __init__(self, model, params):
-        self.models = {}  # 'scores'와 'concedes'에 대한 모델 저장
-        self.model_name = model # model name(get_model함수를 통해 instance추출)
-        self.params = params
-        self.task = None
-        self.criterion = torch.nn.BCELoss()
-
-        self.logger = TensorBoardLogger(
-            name=self.params["ExperimentConfig"]["run_name"],
-            save_dir=self.params["ExperimentConfig"]["project_name"],
-        )
-
-    def train(self, train_dataset, valid_dataset):
-        self.tasks = [train_dataset.score_label, train_dataset.concede_label]
-        model_params = get_model_parameters(train_dataset, **self.params["ModelConfig"])
-
-        for col in tqdm(self.tasks, desc="Train a model(Factorization Machine models)"):
-            accurate_values = train_dataset.targets[col].astype("int")
-            class_counts = np.bincount(accurate_values)
-            total_samples = len(accurate_values)
-            samples_weight = [total_samples / class_counts[i] for i in accurate_values]
-            sampler = WeightedRandomSampler(weights=samples_weight, num_samples=len(samples_weight), replacement=True)
-
-            train_loader = DataLoader(
-                train_dataset,
-                sampler=sampler,
-                **self.params["DataConfig"]
-            )
-            valid_loader = DataLoader(
-                valid_dataset,
-                shuffle=False,
-                **self.params["DataConfig"]
-            )
-
-            checkpoint_callback = ModelCheckpoint(
-                monitor=f"{col}/val_loss",
-                dirpath= self.logger.log_dir,
-                filename=col,
-                save_top_k=1,
-                verbose=True,
-                mode='min'
-            )
-
-            early_stop_callback = EarlyStopping(
-                monitor=f"{col}/val_loss",
-                **self.params["EarlyStopConfig"]
-            )
-
-            trainer = pl.Trainer(
-                callbacks=[checkpoint_callback, early_stop_callback],
-                logger=self.logger,
-                **self.params["TrainerConfig"]
-            )
-
-            model_instance = get_model(self.model_name, model_params)  # model instance
-            clf = PytorchFMModel(
-                model=model_instance,
-                criterion=self.criterion,
-                col=col,
-                **self.params["OptimizerConfig"]
-            )
-
-            trainer.fit(
-                model=clf,
-                train_dataloaders=train_loader,
-                val_dataloaders=valid_loader,
-            )
-            
-            self.models[col] = trainer #clf.model
-            
-    def test(self, dataset):
-        dataloader = DataLoader(
-            dataset,
-            shuffle=False,
-            **self.params["DataConfig"]
-        )
-
-        metrics = {}           
-        for col in self.tasks:
-            outputs = self.models[col].predict(dataloaders=dataloader, ckpt_path="best")
-            preds, targets = zip(*outputs) # preds: probability
-
-            all_preds = np.concatenate(preds, axis=0)
-            all_targets = np.concatenate(targets, axis=0)
-
-            metrics[col] = self._get_metrics(all_targets, all_preds)
-       
-        return metrics
-    
-    def predict(self, dataset):
-        dataloader = DataLoader(
-            dataset,
-            shuffle=False,
-            **self.params["DataConfig"]
-        )
-
-        Y_hat = pd.DataFrame(columns=self.tasks)
-        for col in self.tasks:
-            outputs = self.models[col].predict(dataloaders=dataloader, ckpt_path="best")
-            preds, _ = zip(*outputs)
-
-            all_preds = np.concatenate(preds, axis=0)
-
-            Y_hat[col] = all_preds
-
-        return Y_hat
-  
 class DeepTabularComponent(Binary_Component):
     """https://github.com/manujosephv/pytorch_tabular"""
 
-    def __init__(
-        self,
-        model,
-        params,
-    ):
-        self.models = {}
-        self.model = model # model instance
-        self.params = params
-        self.task = None
-
-        # strategy = [None, BalancedSampler, WeightedLoss]
-        self.strategy = self.params["strategy"]
-
     def train(self, train_dataset, valid_dataset):
-        self.tasks = [train_dataset.score_label, train_dataset.concede_label]
-        train_X, train_Y = train_dataset.items, train_dataset.targets
-        valid_X, valid_Y = valid_dataset.items, valid_dataset.targets
+        train_X, train_Y = train_dataset.X, train_dataset.Y
+        valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
+
+        # Convert to DataFrame and specify column names for PyTorch Tabular.
+        target = [getattr(train_dataset, "label", "label")]
+        train_Y = pd.DataFrame(train_Y, columns=target)
+        valid_Y = pd.DataFrame(valid_Y, columns=target)
 
         num_col_names = train_dataset.numerical_cols
         cat_col_names = train_dataset.categorical_cols
 
-        for col in tqdm(self.tasks, desc="Train a model(DeepTabularComponent)"):
-            data_config = DataConfig(
-                target=[col], 
-                continuous_cols=num_col_names,  # continuous columns(str)
-                categorical_cols=cat_col_names, # categorical columns(str)
+        data_config = DataConfig(
+            target=target, # pytorch_tabular expects target (str or list of str)
+            continuous_cols=num_col_names,  # continuous columns(str)
+            categorical_cols=cat_col_names, # categorical columns(str)
 
-                # normalize_continuous_features(bool): PyTorch Tabular normalizes the continuous features
-                # continuous_feature_transform(bool): Whether to transform the continuous feature : [None, "yeo-johnson", "box-cox", "quantile_normal", "quantile_uniform"]
-                **self.params["DataConfig"],
-            )
+            # normalize_continuous_features(bool): PyTorch Tabular normalizes the continuous features
+            # continuous_feature_transform(bool): Whether to transform the continuous feature : [None, "yeo-johnson", "box-cox", "quantile_normal", "quantile_uniform"]
+            **self.params["DataConfig"],
+        )
 
-            trainer_config = TrainerConfig(
-                # auto_lr_find(bool): Runs the LRFinder to automatically derive a learning rate
-                # early_stopping(str): Monitor valid_loss for early stopping
-                # early_stopping_mode(str): Set the mode as min because for val_loss, lower is better
-                # early_stopping_patience(int): No. of epochs of degradation training will wait before terminating
-                # checkpoints(str): Save best checkpoint monitoring vald_loss
-                # load_best(bool): After training, load the best checkpoint
-                **self.params["TrainerConfig"]
-            )
+        trainer_config = TrainerConfig(
+            # auto_lr_find(bool): Runs the LRFinder to automatically derive a learning rate
+            # early_stopping(str): Monitor valid_loss for early stopping
+            # early_stopping_mode(str): Set the mode as min because for val_loss, lower is better
+            # early_stopping_patience(int): No. of epochs of degradation training will wait before terminating
+            # checkpoints(str): Save best checkpoint monitoring vald_loss
+            # load_best(bool): After training, load the best checkpoint
+            **self.params["TrainerConfig"]
+        )
 
-            optimizer_config = OptimizerConfig(optimizer_params= self.params["OptimizerConfig"]["optimizer_params"]) # if auto_lr_find = True, not use lr
-            
-            head_config = LinearHeadConfig(
-                # head_layers: No additional layer in head, just a mapping layer to output_dim
-                **self.params["HeadConfig"]
-            ).__dict__ # Convert to dict to pass to the model config (OmegaConf doesn't accept objects)
+        optimizer_config = OptimizerConfig(optimizer_params= self.params["OptimizerConfig"]["optimizer_params"]) # if auto_lr_find = True, not use lr
 
-            experiment_config = ExperimentConfig(
-                # project_name (str): The name of the project under which all runs will be logged. For Tensorboard this defines the folder under which the logs will be saved and for W&B it defines the project name
-                # run_name (Optional[str]): The name of the run; a specific identifier to recognize the run. If leftblank, will be assigned an auto-generated name
-                # log_target (str): Determines where logging happens - Tensorboard or W&B. Choices are:[`wandb`,`tensorboard`].
-                **self.params["ExperimentConfig"]
-            )
+        head_config = LinearHeadConfig(
+            # head_layers: No additional layer in head, just a mapping layer to output_dim
+            **self.params["HeadConfig"]
+        ).__dict__ # Convert to dict to pass to the model config (OmegaConf doesn't accept objects)
 
-            model_config = self.model(
-                # layers: Number of nodes in each layer
-                # activation: Activation between each layers
-                # head: Linear Head
-                # head_config: Linear Head Config
-                # metrics_params: f1_score needs num_classes
-                # metrics_prob_input: f1_score, auc needs probability scores, while accuracy doesn't
-                head_config = head_config,
-                **self.params["ModelConfig"]
-            )
-            
-            clf = TabularModel(
-                data_config=data_config,
-                model_config=model_config,
-                optimizer_config=optimizer_config,
-                trainer_config=trainer_config,
-                experiment_config=experiment_config
-            )
+        experiment_config = ExperimentConfig(
+            # project_name (str): The name of the project under which all runs will be logged. For Tensorboard this defines the folder under which the logs will be saved and for W&B it defines the project name
+            # run_name (Optional[str]): The name of the run; a specific identifier to recognize the run. If leftblank, will be assigned an auto-generated name
+            # log_target (str): Determines where logging happens - Tensorboard or W&B. Choices are:[`wandb`,`tensorboard`].
+            project_name=self.params["experiment_name"],    
+            **self.params["ExperimentConfig"]
+        )
 
-            train = pd.concat([train_X, train_Y[col]], axis=1)
-            valid = pd.concat([valid_X, valid_Y[col]], axis=1)
+        model_config = self.model_cls(
+            # layers: Number of nodes in each layer
+            # activation: Activation between each layers
+            # head: Linear Head
+            # head_config: Linear Head Config
+            # metrics_params: f1_score needs num_classes
+            # metrics_prob_input: f1_score, auc needs probability scores, while accuracy doesn't
+            head_config = head_config,
+            **self.params["ModelConfig"]
+        )
 
-            if self.strategy is None:
-                train_sampler = None
-                weighted_loss = None
-            elif self.strategy == "BalancedSampler":
-                train_sampler = get_balanced_sampler(train[col].values.ravel())
-                weighted_loss = None
-            elif self.strategy == "WeightedLoss":
-                train_sampler = None
-                weighted_loss = get_class_weighted_cross_entropy(train[col].values.ravel(), mu=0.1)
-            else:
-                raise ValueError(f"Invalid strategy: strategy={self.strategy}")
+        clf = TabularModel(
+            data_config=data_config,
+            model_config=model_config,
+            optimizer_config=optimizer_config,
+            trainer_config=trainer_config,
+            experiment_config=experiment_config
+        )
 
-            clf.fit(train=train, validation=valid, train_sampler=train_sampler, loss=weighted_loss)
-            self.models[col] = clf
+        train = pd.concat([train_X, train_Y], axis=1)
+        valid = pd.concat([valid_X, valid_Y], axis=1)
+
+        self.strategy = self.params["strategy"]
+        if self.strategy is None:
+            train_sampler = None
+            weighted_loss = None
+        elif self.strategy == "BalancedSampler":
+            train_sampler = get_balanced_sampler(train_Y.values.ravel())
+            weighted_loss = None
+        elif self.strategy == "WeightedLoss":
+            train_sampler = None
+            weighted_loss = get_class_weighted_cross_entropy(train_Y.values.ravel(), mu=0.1)
+        else:
+            raise ValueError(f"Invalid strategy: strategy={self.strategy}")
+
+        clf.fit(train=train, validation=valid, train_sampler=train_sampler, loss=weighted_loss)
+        self.model = clf
 
         return None
 
     def test(self, dataset):
-        test_X, test_Y = dataset.items, dataset.targets
+        test_X, test_Y = dataset.X, dataset.Y
 
-        metrics = {}
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Test a model(DeepTabularComponent)"):
-            test = pd.concat([test_X, test_Y[col]], axis=1)
+        target = [getattr(dataset, "label", "label")]
+        test_Y = pd.DataFrame(test_Y, columns=target)
 
-            Y_hat[col] = self.models[col].predict(test).iloc[:, 1] # if binary, col= ['False_probability', 'True_probability', 'prediction']
-            metrics[col] = self._get_metrics(test_Y[col], Y_hat[col])
+        test = pd.concat([test_X, test_Y], axis=1)
+        preds = self.model.predict(test).iloc[:, 1] # if binary, col= ['False_probability', 'True_probability', 'prediction']
 
+        metrics = self._get_metrics(test_Y.values.ravel(), preds.values)
         return metrics
 
     def predict(self, dataset):
-        test_X, test_Y = dataset.items, dataset.targets
+        test_X, test_Y = dataset.X, dataset.Y
 
-        Y_hat = pd.DataFrame(index=test_X.index, columns = self.tasks)
-        for col in tqdm(self.tasks, desc="Predict a model(DeepTabularComponent)"):
-            test = pd.concat([test_X, test_Y[col]], axis=1)
-            Y_hat[col] = self.models[col].predict(test).iloc[:, 1] # if binary, col= ['False_probability', 'True_probability', 'prediction']
+        target = [getattr(dataset, "label", "label")]
+        test_Y = pd.DataFrame(test_Y, columns=target)
 
+        test = pd.concat([test_X, test_Y], axis=1)
+        preds = self.model.predict(test).iloc[:, 1] # if binary, col= ['False_probability', 'True_probability', 'prediction']
+        
+        Y_hat = pd.DataFrame(preds, index=test_X.index, columns=target)
         return Y_hat
 
 class SequenceComponent(Binary_Component):
     """
-        LSTM, GRU, Transformer based sequence model component.
-        VersaVAEPSequenceDataset의 __getitem__:
-            (x_num[T, F_num], x_cat[T, F_cat], target_dict)
+        sequence component for VAEP.
     """
 
-    class _TaskDataset(Dataset):
-        """target_dict에서 task_key에 해당하는 값만 꺼내는 래퍼."""
-        def __init__(self, base_dataset, task_key: str):
-            self.base_dataset = base_dataset
-            self.task_key = task_key
+    def train(self, train_dataset, valid_dataset):
+        self.task = "vaep"
+        target = getattr(train_dataset, "label", "label")
+        output_dim = 1
 
-        def __len__(self):
-            return len(self.base_dataset)
+        score_pos_weight, concede_pos_weight = None, None
+        if self.task == "vaep":
+            score_pos_weight = self._pos_weight(train_dataset.targets[target].astype(float).values)
+            print(f"VAEP pos weight ({target}) = {score_pos_weight}")
 
-        def __getitem__(self, idx):
-            x_num, x_cat, target_dict = self.base_dataset[idx]
-            y = target_dict[self.task_key]
-            return x_num, x_cat, y
+        train_loader = DataLoader(train_dataset, shuffle=True, **self.params["DataConfig"])
+        valid_loader = DataLoader(valid_dataset, shuffle=False, **self.params["DataConfig"])
 
-    def __init__(self, model, params):
-        self.models = {}
-        self.model = model
-        self.params = params
-        self.tasks = None
+        model_cfg = self.params["ModelConfig"].copy()
+        encoder_kwargs = dict(
+            model_type=model_cfg.get("model_type", "lstm"),
+            num_numeric_features=len(train_dataset.numerical_cols),
+            cat_cardinalities=[int(train_dataset.categorical_dims[c]) for c in train_dataset.categorical_cols],
+            cat_embedding_dims=model_cfg.get("cat_embedding_dims", None),
+            hidden_dim=model_cfg.get("hidden_dim", 128),
+            num_layers=model_cfg.get("num_layers", 2),
+            dropout=model_cfg.get("dropout", 0.1),
+            bidirectional=model_cfg.get("bidirectional", False),
+            transformer_nhead=model_cfg.get("transformer_nhead", 4),
+            transformer_ff_dim=model_cfg.get("transformer_ff_dim", 256),
+            max_seq_len=model_cfg.get("max_seq_len", train_dataset.nb_prev_actions),
+            pooling=model_cfg.get("pooling", "attention"),
+            use_cls_token=model_cfg.get("use_cls_token", True),
+        )
+        decoder_kwargs = dict(
+            output_dim = output_dim,
+            decoder_layers=model_cfg.get("decoder_layers", 2),
+            decoder_nhead=model_cfg.get("decoder_nhead", model_cfg.get("transformer_nhead", 8)),
+            decoder_ff_dim=model_cfg.get("decoder_ff_dim", model_cfg.get("transformer_ff_dim", 768)),
+            dropout=model_cfg.get("dropout", model_cfg.get("dropout", 0.1)),
+        )
+
+        model = self.model_cls(
+            task=self.task,
+            encoder_kwargs=encoder_kwargs,
+            decoder_kwargs=decoder_kwargs,
+        )
+
+        lit_model = UnifiedSequenceLightning(
+            model=model,
+            task=self.task,
+            transition_mask=getattr(train_dataset, "transition_mask", None),
+            score_pos_weight=score_pos_weight,
+            concede_pos_weight=concede_pos_weight,
+            **self.params["OptimizerConfig"]["optimizer_params"]
+        )
 
         self.logger = TensorBoardLogger(
             name="tensorboard_logs",
-            save_dir=params["experiment_name"],
+            save_dir=self.params["experiment_name"],
         )
-        print(f"TensorBoard logs will be saved to: {self.logger.log_dir}")
+        
+        checkpoint_callback = ModelCheckpoint(
+            monitor=f"{self.task}/val_loss",
+            dirpath=self.logger.log_dir,
+            filename=f"sequence_{self.task}",
+            save_top_k=1,
+            verbose=True,
+            mode="min",
+        )
+        early_stop_callback = EarlyStopping(
+            monitor=f"{self.task}/val_loss",
+            **self.params["EarlyStopConfig"],
+        )
 
-    def train(self, train_dataset, valid_dataset):
-        self.tasks = [train_dataset.score_label, train_dataset.concede_label]
+        trainer = pl.Trainer(
+            callbacks=[checkpoint_callback, early_stop_callback],
+            logger=self.logger,
+            strategy=DDPStrategy(find_unused_parameters=True) if torch.cuda.is_available() else None,
+            **self.params["TrainerConfig"],
+        )
+        trainer.fit(model=lit_model, train_dataloaders=train_loader, val_dataloaders=valid_loader)
 
-        dl_cfg = self.params["DataConfig"].copy()
-        model_cfg = self.params["ModelConfig"].copy()
-        optim_cfg = self.params["OptimizerConfig"]["optimizer_params"]
-
-        n_num = len(train_dataset.numerical_cols)
-        cat_cardinalities = [int(train_dataset.categorical_dims[c]) for c in train_dataset.categorical_cols]
-
-        for task in tqdm(self.tasks, desc="Train a model(SequenceComponent)"):
-            train_loader = DataLoader(
-                self._TaskDataset(train_dataset, task), shuffle=True, **dl_cfg
-            )
-            valid_loader = DataLoader(
-                self._TaskDataset(valid_dataset, task), shuffle=False, **dl_cfg
-            )
-
-            # pos_weight 계산
-            # pos_weight = neg / pos. 극도로 불균형한 데이터에서 너무 큰 값이 나오면 학습 불안정
-            # 상한선(50)을 두어 extreme weighting 방지
-            y_train = train_dataset.targets[task].astype(float).values
-            pos = float(y_train.sum())
-            neg = float(len(y_train) - pos)
-            pos_weight = (neg / max(pos, 1.0)) if pos > 0 else None
-            if pos_weight is not None:
-                pos_weight = min(pos_weight, 5.0)  # 상한선: 10
-            print(f"Sample Ratio: Positive (1): {pos}, Negative (0): {neg}, Pos Weight (clamped): {pos_weight}")
-            #pos_weight = None # For calibrated loss, we set pos_weight to None and rely on calibration to handle imbalance
-            
-            backbone = SequenceBackbone(
-                model_type=model_cfg.get("model_type", "lstm"),
-                num_numeric_features=n_num,
-                cat_cardinalities=cat_cardinalities,
-                cat_embedding_dims=model_cfg.get("cat_embedding_dims", None),
-                hidden_dim=model_cfg.get("hidden_dim", 128),
-                num_layers=model_cfg.get("num_layers", 2),
-                dropout=model_cfg.get("dropout", 0.1),
-                bidirectional=model_cfg.get("bidirectional", False),
-                transformer_nhead=model_cfg.get("transformer_nhead", 4),
-                transformer_ff_dim=model_cfg.get("transformer_ff_dim", 256),
-                max_seq_len=model_cfg.get("max_seq_len", train_dataset.nb_prev_actions),
-            )
-
-            lit_model = SequenceBinaryLightning(
-                model=backbone,
-                col=task,
-                lr=optim_cfg.get("lr", 1e-3),
-                weight_decay=optim_cfg.get("weight_decay", 1e-5),
-                pos_weight=pos_weight,
-                label_smoothing=optim_cfg.get("label_smoothing", 0.0),
-                use_temperature_scaling=optim_cfg.get("use_temperature_scaling", False),
-                init_temperature=optim_cfg.get("init_temperature", 1.5),
-                trainable_temperature=optim_cfg.get("trainable_temperature", True),
-            )
-
-            checkpoint_callback = ModelCheckpoint(
-                monitor=f"{task}/val_loss",
-                dirpath=self.logger.log_dir,
-                filename=f"sequence_{task}",
-                save_top_k=1,
-                verbose=True,
-                mode="min"
-            )
-            early_stop_callback = EarlyStopping(
-                monitor=f"{task}/val_loss",
-                **self.params["EarlyStopConfig"],
-            )
-
-            trainer = pl.Trainer(
-                callbacks=[checkpoint_callback, early_stop_callback],
-                logger=self.logger,
-                **self.params["TrainerConfig"],
-            )
-
-            trainer.fit(
-                model=lit_model,
-                train_dataloaders=train_loader,
-                val_dataloaders=valid_loader,
-            )
-
-            self.models[task] = {
-                "trainer": trainer,
-                "model": lit_model,
-                "task_key": task,
-                "best_ckpt": checkpoint_callback.best_model_path,
-            }
+        self.model = lit_model
+        self.best_ckpt = checkpoint_callback.best_model_path
 
         return None
 
     def test(self, dataset):
-        metrics = {}
-        Y_hat = pd.DataFrame(index=range(len(dataset)), columns=self.tasks)
-        single_trainer = pl.Trainer(
-            accelerator="gpu",
-            devices=1,
-            logger=False,
+        loader = DataLoader(dataset, shuffle=False, **self.params["DataConfig"])
+        trainer = pl.Trainer(accelerator="auto", devices=1, logger=False)
+        outputs = trainer.predict(model=self.model, dataloaders=loader, ckpt_path=self.best_ckpt)
+
+        preds = np.concatenate([o[0] for o in outputs], axis=0)
+        targets = np.concatenate([o[1] for o in outputs], axis=0)
+        metrics = self._get_metrics(
+            pd.Series(targets.reshape(-1)), pd.Series(preds.reshape(-1))
         )
-
-        for task in tqdm(self.tasks, desc="Test a model(SequenceComponent)"):
-            state = self.models[task]
-            loader = DataLoader(
-                self._TaskDataset(dataset, state["task_key"]),
-                shuffle=False, **self.params["DataConfig"],
-            )
-
-            # outputs = state["trainer"].predict(
-            #     model=state["model"], dataloaders=loader, ckpt_path="best",
-            # )
-            outputs = single_trainer.predict(
-                model=state["model"], dataloaders=loader,
-                ckpt_path=state["best_ckpt"]
-            )
-
-            preds = np.concatenate([o[0] for o in outputs], axis=0)
-            targets = np.concatenate([o[1] for o in outputs], axis=0)
-
-            Y_hat[task] = preds
-            metrics[task] = self._get_metrics(pd.Series(targets), pd.Series(preds))
-
         return metrics
-
+  
     def predict(self, dataset):
-        Y_hat = pd.DataFrame(index=range(len(dataset)), columns=self.tasks)
-        single_trainer = pl.Trainer(
-            accelerator="gpu",
-            devices=1,
-            logger=False,
-        )
+        loader = DataLoader(dataset, shuffle=False, **self.params["DataConfig"])
+        trainer = pl.Trainer(accelerator="auto", devices=1, logger=False)
+        outputs = trainer.predict(model=self.model, dataloaders=loader, ckpt_path=self.best_ckpt)
 
-        for task in tqdm(self.tasks, desc="Predict a model(SequenceComponent)"):
-            state = self.models[task]
-            loader = DataLoader(
-                self._TaskDataset(dataset, state["task_key"]),
-                shuffle=False, **self.params["DataConfig"],
-            )
+        target = getattr(dataset, "label", "label")
+        preds = np.concatenate([o[0] for o in outputs], axis=0)
+        
+        return pd.DataFrame({target: preds.reshape(-1)})
 
-            outputs = single_trainer.predict(
-                model=state["model"], dataloaders=loader,
-                ckpt_path=state["best_ckpt"]
-            )
-
-            preds = np.concatenate([o[0] for o in outputs], axis=0)
-            Y_hat[task] = preds
-
-        return Y_hat
+    @staticmethod
+    def _pos_weight(y):
+        pos = float(np.sum(y))
+        neg = float(len(y) - pos)
+        if pos <= 0:
+            return None
+        return min(neg / pos, 5.0)

@@ -19,44 +19,55 @@ transitions:
     source: 
       - "in_possession"
     dest: "in_transition"
-    conditions: is_within_3m_gap
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_same_player"
 
   - trigger: "Cross"  # 선수 간 공 전달
     source: 
       - "in_possession"
     dest: "in_transition"
-    conditions: is_within_3m_gap
-    
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_same_player"
+
   - trigger: "Pass Received"  # 패스를 받은 선수의 행동
     source: 
       - "in_transition"
-      - "ball_neutral" # Deflection(or Block) 후 패스를 받는 상황
+      #- "ball_neutral" # Deflection(or Block) 후 패스를 받는 상황 # TODO: remove situation in versa. (always recovery로 간주)
     dest: "in_possession"
-    conditions: "is_intended_receiver"
+    conditions: 
+      - "is_intended_receiver"
 
   - trigger: "Out"  # 볼 아웃 상황
     source: 
       - "in_transition"
       - "ball_neutral"
       - "post_shot"
+      #- "in_possession"
+    dest: "set_piece"
+
+  - trigger: "Out"  # 볼 아웃 상황
+    source: 
       - "in_possession"
     dest: "set_piece"
 
   # ----Duel의 조건 세분화----
-  - trigger: "Duel"  # 1대1 경합 상황
-    source: 
-      - "in_transition"
-    dest: "in_transition"
+  # TODO: remove duel in versa.
+  # - trigger: "Duel"  # 1대1 경합 상황
+  #   source: 
+  #     - "in_transition"
+  #   dest: "in_transition"
 
-  - trigger: "Duel"  # 1대1 경합 상황
-    source: 
-      - "in_possession"
-    dest: "in_possession"
+  # - trigger: "Duel"  # 1대1 경합 상황
+  #   source: 
+  #     - "in_possession"
+  #   dest: "in_possession"
     
-  - trigger: "Duel"  # 1대1 경합 상황
-    source: 
-      - "ball_neutral"
-    dest: "ball_neutral"
+  # - trigger: "Duel"  # 1대1 경합 상황
+  #   source: 
+  #     - "ball_neutral"
+  #   dest: "ball_neutral"
 
   # ----Corner의 조건 세분화----
   - trigger: "Pass_Corner"  
@@ -78,54 +89,79 @@ transitions:
 
   - trigger: "Recovery" 
     source: 
-      - "in_transition" # intended_receiver가 아닌 팀원이 공을 잡는 상황만 가능
+      - "in_transition" 
     dest: "in_possession"
-    conditions: "is_recovery_in_transition"
+    conditions: 
+      - "is_not_intended_pass" # intended receiver가 아닌 팀원이 공을 잡는 상황
 
   - trigger: "Clearance"  
     source: 
       - "in_possession"
     dest: "ball_neutral"
-    conditions: is_within_3m_gap
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_same_player"
 
   - trigger: "Interception"  
     source: 
-      - "in_possession"
+      #- "in_possession"
       - "in_transition"
       # - "ball_neutral" # ball neutral 상태에서 인터셉트가 발생하는 경우, recovery로 간주
     dest: "in_possession"
 
+  - trigger: "Interception"  
+    source: 
+      - "in_possession"
+    dest: "in_possession"
+    conditions: 
+      - "is_valid_defensive_gap"
+      - "is_valid_different_player" # 공을 가진 선수랑 다른 선수가 수비 개입하는 경우
+
   # ----tackle의 조건 세분화----
+  # - trigger: "Tackle"
+  #   source: 
+  #     - "in_transition"
+  #   dest: "in_transition"
+  #   conditions: "is_tackle_in_transition"
   - trigger: "Tackle"
     source: 
       - "in_transition"
     dest: "in_transition"
-    conditions: "is_tackle_in_transition"
+    conditions: 
+      - "is_tackle_in_transition"
 
   - trigger: "Tackle"
     source: 
       - "in_possession"
     dest: "in_possession"
-    conditions: "is_tackle_in_posession"
+    conditions: 
+      - "is_valid_defensive_gap"
+      - "is_valid_different_player"
+      - "is_tackle_in_posession"
 
   - trigger: "Tackle"
     source: 
       - "ball_neutral"
     dest: "ball_neutral"
-    conditions: "is_tackle_ball_neutral"
+    conditions: 
+      - "is_tackle_ball_neutral"
 
   - trigger: "Tackle"
     source: 
       - "post_shot"
     dest: "post_shot"
-    conditions: "is_tackle_post_shot"
+    conditions: 
+      - "is_tackle_post_shot"
   # ----------------------------
 
   - trigger: "Carry"  # 드리블
     source: 
       - "in_possession"
     dest: "in_possession"
-    conditions: is_carry_in_possession
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_carry_gap"
+      - "is_carry_in_possession" # same / different player condition
 
   - trigger: "Block"  # 슈팅이나 패스 블록
     source: 
@@ -138,15 +174,25 @@ transitions:
     source: 
       - "ball_neutral"
       - "in_transition"
-      - "in_possession"
+      #- "in_possession"
     dest: "ball_neutral"
+
+  - trigger: "Intervention"  # 수비 개입
+    source: 
+      - "in_possession" 
+    dest: "ball_neutral"
+    conditions: 
+      - "is_valid_defensive_gap"
+      - "is_valid_different_player" # 공을 가진 선수랑 다른 선수가 수비 개입하는 경우
 
   # shot 세분화
   - trigger: "Shot"  # 슈팅
     source: 
       - "in_possession"
     dest: "post_shot"
-    conditions: is_within_3m_gap
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_same_player"
 
   - trigger: "Shot"  
     source: 
@@ -157,7 +203,9 @@ transitions:
     source: 
       - "in_possession"
     dest: "in_possession"
-    conditions: is_within_3m_gap
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_same_player"
 
   - trigger: "Catch"  # 골키퍼가 잡음
     source: 
@@ -182,31 +230,34 @@ transitions:
   #     - "set_piece" 
   #   dest: "in_possession"
 
-  - trigger: "Deflection"  # 타격 (선수끼리 부딪힌 상황)
-    source: 
-      - "in_transition"
-      - "in_possession"
-      - "ball_neutral"
-      - "post_shot"
-    dest: "ball_neutral"
+  # TODO: remove deflection in versa.
+  # - trigger: "Deflection"  # 타격 (선수끼리 부딪힌 상황)
+  #   source: 
+  #     - "in_transition"
+  #     - "in_possession"
+  #     - "ball_neutral"
+  #     - "post_shot"
+  #   dest: "ball_neutral"
 
-  - trigger: "Goal Post"  # 타격 (선수끼리 부딪힌 상황)
-    source: 
-      - "post_shot"
-    dest: "ball_neutral"
+  # TODO: remove goal post in versa.
+  # - trigger: "Goal Post"  # 타격 (선수끼리 부딪힌 상황)
+  #   source: 
+  #     - "post_shot"
+  #   dest: "ball_neutral"
 
   - trigger: "Goal Miss"  # 타격 (선수끼리 부딪힌 상황)
     source: 
       - "post_shot"
     dest: "ball_neutral"
 
-  - trigger: "Offside"  # 오프사이드
-    source: 
-      - "in_transition"
-      - "in_possession"
-      - "ball_neutral"
-      - "post_shot"
-    dest: "set_piece"
+  # TODO: remove offside in versa.
+  # - trigger: "Offside"  # 오프사이드
+  #   source: 
+  #     - "in_transition"
+  #     - "in_possession"
+  #     - "ball_neutral"
+  #     - "post_shot"
+  #   dest: "set_piece"
 
   - trigger: "Goal"  
     source: 
@@ -214,58 +265,60 @@ transitions:
       - "ball_neutral"
     dest: "kick_off"
 
-  - trigger: "Goal Conceded" # goal(or own_goal) -> Goal Conceded
-    source: 
-      - "in_possession"
-      - "in_transition"
-      - "ball_neutral"
-      - "set_piece"
-      - "post_shot"
-    dest: "kick_off"
-    conditions: "always_false" # shot, goal이벤트가 존재하지 않아서 생기는 triggerf로 hander에서 무조건 제거
+  # - trigger: "Goal Conceded" # goal(or own_goal) -> Goal Conceded
+  #   source: 
+  #     - "in_possession"
+  #     - "in_transition"
+  #     - "ball_neutral"
+  #     - "set_piece"
+  #     - "post_shot"
+  #   dest: "kick_off"
+  #   conditions: 
+  #     - "always_false" # shot, goal이벤트가 존재하지 않아서 생기는 triggerf로 hander에서 무조건 제거
 
   # ----골키퍼의 오프더 볼 움직임----
-  - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
-    source: 
-      - "in_transition"
-    dest: "in_transition"
-    conditions: "is_goalkeeper_condition"
+  # TODO: remove defensive line support and aerial clearance in versa.
+  # - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
+  #   source: 
+  #     - "in_transition"
+  #   dest: "in_transition"
+  #   conditions: "is_goalkeeper_condition"
 
-  - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
-    source: 
-      - "in_possession"
-    dest: "in_possession"
-    conditions: "is_goalkeeper_condition"
+  # - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
+  #   source: 
+  #     - "in_possession"
+  #   dest: "in_possession"
+  #   conditions: "is_goalkeeper_condition"
 
-  - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
-    source: 
-      - "ball_neutral"
-    dest: "ball_neutral"
-    conditions: "is_goalkeeper_condition"
+  # - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
+  #   source: 
+  #     - "ball_neutral"
+  #   dest: "ball_neutral"
+  #   conditions: "is_goalkeeper_condition"
 
-  - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
-    source: 
-      - "post_shot"
-    dest: "post_shot"
-    conditions: "is_goalkeeper_condition"
+  # - trigger: "Defensive Line Support"  # 골키퍼의 수비 지원
+  #   source: 
+  #     - "post_shot"
+  #   dest: "post_shot"
+  #   conditions: "is_goalkeeper_condition"
 
-  - trigger: "Aerial Clearance"  # 공중 클리어링
-    source: 
-      - "in_transition"
-    dest: "in_transition"
-    conditions: "is_goalkeeper_condition"
+  # - trigger: "Aerial Clearance"  # 공중 클리어링
+  #   source: 
+  #     - "in_transition"
+  #   dest: "in_transition"
+  #   conditions: "is_goalkeeper_condition"
 
-  - trigger: "Aerial Clearance"  # 공중 클리어링
-    source: 
-      - "ball_neutral"
-    dest: "ball_neutral"
-    conditions: "is_goalkeeper_condition"
+  # - trigger: "Aerial Clearance"  # 공중 클리어링
+  #   source: 
+  #     - "ball_neutral"
+  #   dest: "ball_neutral"
+  #   conditions: "is_goalkeeper_condition"
 
-  - trigger: "Aerial Clearance"  # 골키퍼의 수비 지원
-    source: 
-      - "post_shot"
-    dest: "post_shot"
-    conditions: "is_goalkeeper_condition"
+  # - trigger: "Aerial Clearance"  # 골키퍼의 수비 지원
+  #   source: 
+  #     - "post_shot"
+  #   dest: "post_shot"
+  #   conditions: "is_goalkeeper_condition"
 
   # ----------------------------
   - trigger: "Own Goal"  # 자책골
@@ -304,12 +357,19 @@ transitions:
 
   - trigger: "Error"  
     source: 
-      - "in_possession"
+      #- "in_possession"
       - "in_transition"
       - "ball_neutral"
       - "post_shot"
     dest: "ball_neutral"
 
+  - trigger: "Error"  
+    source: 
+      - "in_possession"
+    dest: "ball_neutral"
+    conditions: 
+      - "is_valid_attacking_gap"
+      - "is_valid_same_player"
 
   - trigger: "Foul"   # 득점 이후 항의하는 파울(not reactor_player_id)
     source: 
@@ -317,13 +377,14 @@ transitions:
       - "in_possession" 
       - "post_shot"    
       - "ball_neutral"  
-      - "set_piece" # 항의하는 파울
+      #- "set_piece" # 항의하는 파울 # TODO: remove protest_foul in versa.
     dest: "set_piece"
 
-  - trigger: "Foul"   # 득점 이후 항의하는 파울(not reactor_player_id)
-    source: 
-      - "kick_off"
-    dest: "kick_off"
+  # TODO: remove protest_foul in versa.
+  # - trigger: "Foul"   # 득점 이후 항의하는 파울(not reactor_player_id)
+  #   source: 
+  #     - "kick_off"
+  #   dest: "kick_off"
 
   - trigger: "Pause" 
     source: 

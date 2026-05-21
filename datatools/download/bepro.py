@@ -62,7 +62,7 @@ def load_seasons() -> pd.DataFrame:
             season = json.load(f)
             
         # Save season data as JSON
-        season = [season_info for season_info in season["result"] if season_info["name"] in ["2021", "2022", "2023", "2024", "2025"]] # Filter for seasons 2021-2025
+        season = [season_info for season_info in season["result"] if season_info["name"] in ["2021", "2022", "2023", "2024", "2025", "2026"]] # Filter for seasons 2021-2025
         with open(season_path, "w", encoding="utf-8") as f:
             json.dump(season, f, ensure_ascii=False, indent=4)
         
@@ -90,12 +90,15 @@ def load_teams(league_season_dict: dict) -> pd.DataFrame:
             team_path = os.path.join(BEPRO_DATA_DIR, league_name, season_name, "team.json")
 
             team_url_template = TEAM_URL_TEMPLATE.format(season_id=season_id)
+            print(team_url_template)
+            dd
             command = f'curl -X GET {team_url_template} -H "Authorization: Bearer {AUTHORIZATION_TOKEN}" -o {team_path}'
             os.system(command)
 
             with open(team_path, "r") as f:
                 team = json.load(f)
-            
+            print(team)
+            dd
             # Save team data as JSON
             team = [team_info for team_info in team["result"]]
             with open(team_path, "w", encoding="utf-8") as f:
@@ -214,13 +217,17 @@ def load_match_infos(league_season_dict: dict, n_jobs=-1) -> pd.DataFrame:
 
             with open(match_info_path, "r") as f:
                 match_info = json.load(f)
+
+            print(f"\n====== Match Info for Match ID {match_id} ======")
+            print(match_info)
+            
             
             # Save match info data as JSON. match_info: Dict
             with open(match_info_path, "w", encoding="utf-8") as f:
                 json.dump(match_info["result"], f, ensure_ascii=False, indent=4)
             all_season_match_infos.append(match_info["result"]) # match_info["result"]: dict
             
-            for data_format in ['lineup', 'formation', 'team_stats', 'player_stats', 
+            for data_format in ['tracking', 'lineup', 'formation', 'team_stats', 'player_stats', 
                                 'player_stats_extended', 'sequence_data', 'physical_event_data']:
                 # The path for storing the detailed match data. ex) lineup.json, formation.json, team_stats.json, ...
                 detailed_match_info_path = os.path.join(detailed_match_path, f"{data_format}.json")
@@ -232,6 +239,10 @@ def load_match_infos(league_season_dict: dict, n_jobs=-1) -> pd.DataFrame:
                 with open(detailed_match_info_path, "r") as f:
                     detailed_match_info = json.load(f)
                 
+                print(f"\n====== {data_format} for Match ID {match_id} ======")
+                print(detailed_match_info)
+                dd
+
                 if "result" in detailed_match_info: # Save detailed match data as JSON
                     with open(detailed_match_info_path, "w", encoding="utf-8") as f:
                         json.dump(detailed_match_info["result"], f, ensure_ascii=False, indent=4)
@@ -372,6 +383,8 @@ def load_bepro_data():
 
         for season_info in seasons[seasons["league_id"] == competition_info.id].itertuples():
             league_season_dict[competition_name][season_info.name] = season_info.id
+            break
+        break
     print(f"\nLeague-Season Dictionary: {league_season_dict}")
   
     print(f"\n== Loading Bepro Teams ==")
@@ -379,16 +392,16 @@ def load_bepro_data():
     print(f"\nTeams: {len(teams)}")
     print(teams)
     
-    print(f"\n== Loading Bepro Players ==")
-    players = load_players(league_season_dict)
-    print(f"\nPlayers: {len(players)}")
-    print(players)
+    # print(f"\n== Loading Bepro Players ==")
+    # players = load_players(league_season_dict)
+    # print(f"\nPlayers: {len(players)}")
+    # print(players)
 
-    print(f"\n== Loading Bepro Matches ==")
-    games = load_matches(league_season_dict)
-    print(f"\nGames: {len(games)}")
-    print(games)
-
+    # print(f"\n== Loading Bepro Matches ==")
+    # games = load_matches(league_season_dict)
+    # print(f"\nGames: {len(games)}")
+    # print(games)
+    
     print(f"\n== Loading Bepro Match Infos ==")
     match_infos = load_match_infos(league_season_dict)
     print(f"\nMatch Infos: {len(match_infos)}")

@@ -46,10 +46,24 @@ python preprocess_data.py --provider bepro --representation versa --save_path ./
 ```
 
 ## Model Training
-Training scripts for each data representation are located in the [train_sh](https://github.com/UoS-CIDA-Lab/soccer-metric-lab/tree/geonhee_KBS/train_sh) directory.
+Training scripts for each data representation are located in the [train_sh](https://github.com/UoS-CIDA-Lab/soccer-metric-lab/tree/geonhee_CIKM/train_sh) directory.
+
+| Argument            | Type       | Required | Description             | Example Values (Full)                                                                        |
+| ------------------- | ---------- | -------- | ----------------------- | -------------------------------------------------------------------------------------------- |
+| `--trial`           | int        | ✅        | 실험 구분을 위한 trial 번호      | `0`, `1`, `2`                                                                        |
+| `--data_path`       | str (list) | ✅        | 사용할 데이터셋 경로   | `data/processed/bepro data/processed/statsbomb data/processed/wyscout`           |
+| `--representation`  | str        | ✅        | 데이터 표현 방식               | `spadl`, `atomic`, `versa`                                                             |
+| `--format`          | str        | ✅        | 데이터 포맷 유형               | `std`, `full`                                                                          |
+| `--task`            | str        | ✅        | 수행할 task 유형             | `vaep`, `correct`                                                                        |
+| `--model`           | str        | ✅        | 사용할 모델 종류               | `XGBoost`, `CatBoost`, `TabPFN`, `TabNet`, `TabTransformer`, `FT-transformer`, `LSTM`, `GRU`, `Transformer`                              |
+| `--nb_prev_actions` | int        | ✅        | 입력으로 사용할 이전 action 개수   | `3`, `10`, `20`                                                                      |
+| `--label`           | str        | ❌        | 예측할 label (task에 따라 다름) | `scores`, `concedes`, `events`                                                          |
+| `--params_file`     | str        | ✅        | 모델 파라미터 JSON 파일 경로      | `params.json`                                                                          |
+| `--debug`           | flag       | ❌        | 디버그 모드 (소량 데이터로 빠르게 실행) | `--debug` (있으면 True, 없으면 False)                                                              |
+
 
 ```bash
-# SPADL Example
+# SPADL Example: VAEP (Scores)
 python train.py \
 --trial 0 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
@@ -60,7 +74,7 @@ python train.py \
 --format std \
 --params_file params/spadl_vaep.json
 
-# Atomic SPADL Example
+# Atomic SPADL Example: VAEP (Scores)
 python train.py \
 --trial 0 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
@@ -71,34 +85,51 @@ python train.py \
 --format std \
 --params_file params/atomic_vaep.json
 
-# VERSA Example
+# VERSA Example: VAEP (Scores)
 python train.py \
---trial 0 \
+--trial 1 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
 --representation versa \
---nb_prev_actions 20 \
---model transformer \
---task 10_actions \
 --format full \
+--task vaep \
+--model catboost \
+--nb_prev_actions 10 \
+--label scores \
 --params_file params/versa_vaep.json
+
+# VERSA Example: VAEP (Concedes)
+python train.py \
+--trial 1 \
+--data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
+--representation versa \
+--format full \
+--task vaep \
+--model catboost \
+--nb_prev_actions 10 \
+--label scores \
+--params_file params/versa_vaep.json
+
+# VERSA Example: VAEP (Event Correction)
+python train.py \
+--trial 2 \
+--data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
+--representation versa \
+--format full \
+--task correct \
+--model transformer \
+--nb_prev_actions 10 \
+--label events \
+--params_file params.json \
+--debug
+
 ```
 
-## VERSA MAP Traning
-To compute the heatmap for the VERSA-MAP, run the following script:
-
-```bash
-python calculate_heatmap.py
-```
-
-After the calculation is complete, run the [`6-compute-vaep-map.ipynb`](https://github.com/UoS-CIDA-Lab/soccer-metric-lab/blob/geonhee_KBS/src/VERSA/6-compute-vaep-map.ipynb) to check and visualize the VERSA-MAP results.
 
 ## Running Jupyter Notebooks
 
-You can find the analysis notebooks in the [`src`](https://www.google.com/search?q=%5Bhttps://github.com/UoS-CIDA-Lab/soccer-metric-lab/tree/geonhee_KBS/src%5D(https://github.com/UoS-CIDA-Lab/soccer-metric-lab/tree/geonhee_KBS/src)) directory. Please execute the appropriate Jupyter notebook corresponding to the representation (SPADL, ATOMIC-SPADL, or VERSA).
+You can find the analysis src/notebooks directory. Please execute the appropriate Jupyter notebook corresponding to the representation (SPADL, ATOMIC-SPADL, or VERSA).
 
 * **`1-calculate_vaep.ipynb`**: Calculates VAEP values based on the trained VAEP models (located in the [`stores`](https://www.google.com/search?q=%5Bhttps://github.com/UoS-CIDA-Lab/soccer-metric-lab/tree/geonhee_KBS/stores%5D(https://github.com/UoS-CIDA-Lab/soccer-metric-lab/tree/geonhee_KBS/stores)) directory).
 * **`2-experiment_consistency.ipynb`**: Evaluates the data consistency between the common datasets (La Liga, World Cup) collected from both StatsBomb and Wyscout.
 * **`3-experiment_vaep_correlation.ipynb`**: Evaluates the consistency of the computed VAEP values across the common datasets (La Liga, World Cup) from StatsBomb and Wyscout.
 * **`4-analysis_error_case.ipynb`**: Analyzes specific error cases detected using the VERSA representation.
-* **`5-compute-heatmap.ipynb`**: Provides examples for heatmap calculations required to generate the VERSA-MAP. (Note: For full dataset execution, please run `python calculate_heatmap.py` instead).
-* **`6-compute-vaep-values-heatmap.ipynb`**: Computes and finalizes the VERSA-MAP after the initial heatmaps have been generated.
