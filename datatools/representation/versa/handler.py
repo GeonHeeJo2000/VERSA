@@ -18,7 +18,8 @@ from .config import (
     DELETE,
     INSERT,
     MODIFY,
-    SWAP
+    SWAP,
+    RAW,
 )
 # Define Transition Conditions
 class ErrorHandler:
@@ -173,16 +174,16 @@ class ErrorHandler:
         return team_id, player_id, out_start_x, out_start_y, out_time
         
     def check_Pass_Freekick(self, current_state, window, idx):
-        return window, None
+        return window, RAW
                                                  
     def check_Shot_Freekick(self, current_state, window, idx):
-        return window, None
+        return window, RAW
     
     def check_Pass_Corner(self, current_state, window, idx):
         """
             Corner Kick 이전에 발생하는 가상의 'Out' 이벤트를 생성.
         """
-        handler_type = None
+        handler_type = RAW
         raw_prev, _, cur, raw_next, _ = self._get_context(window, idx)
         
         if current_state in ["in_transition", "in_possession", "ball_neutral", "post_shot"]:
@@ -222,7 +223,7 @@ class ErrorHandler:
         return self.check_Pass_Corner(current_state, window, idx)
     
     def check_Penalty_Kick(self, current_state, window, idx):
-        return window, None
+        return window, RAW
 
     def check_Throw_In(self, current_state, window, idx):
         """
@@ -230,7 +231,7 @@ class ErrorHandler:
 
             check_Pass_Corner, check_Shot_Corner와 다르게, Out 이벤트의 위치는 Throw-In 이벤트의 위치로 동일하게 설정 가능,
         """
-        handler_type = None
+        handler_type = RAW
         raw_prev, _, cur, raw_next, _ = self._get_context(window, idx)
 
         if current_state in ["in_transition", "in_possession", "ball_neutral", "post_shot"]:
@@ -271,22 +272,22 @@ class ErrorHandler:
         return self.check_Pass_Corner(current_state, window, idx)
 
     def check_Catch(self, current_state, window, idx):
-        return window, None
+        return window, RAW
 
     def check_Parry(self, current_state, window, idx):
-        return window, None
+        return window, RAW
 
     def check_Own_Goal(self, current_state, window, idx):
-        return window, None
+        return window, RAW
 
     def check_Goal(self, current_state, window, idx):
-        return window, None
+        return window, RAW
 
     def check_Goal_Miss(self, current_state, window, idx):
-        return window, None
+        return window, RAW
     
     def check_Tackle(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
         
         on_the_ball_after_tackle = valid_next[valid_next['type_name'].isin(ON_BALL_LIKE)]
@@ -470,7 +471,7 @@ class ErrorHandler:
         return window, handler_type
 
     def check_Intervention(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, _ = self._get_context(window, idx)
 
         if current_state == "post_shot":
@@ -539,7 +540,7 @@ class ErrorHandler:
         return window, handler_type
     
     def check_Interception(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state == "post_shot":
@@ -593,7 +594,7 @@ class ErrorHandler:
         return window, handler_type
     
     def check_Block(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state == "in_possession":
@@ -669,7 +670,7 @@ class ErrorHandler:
                 )
             else:
                 print(f"\n보류({idx}): {current_state}에서 Block이 발생한 경우, 이전 또는 이후에 {PASS_LIKE}, {SHOT_LIKE}, [Clearance]가 존재해야 합니다.\n{window[PRINT_COLS]}")
-                return window, None
+                return window, RAW
         elif current_state == "kick_off":
             return self.handle_kick_off(window, idx)
         elif current_state == "set_piece":
@@ -681,7 +682,7 @@ class ErrorHandler:
         return window, handler_type
 
     def check_Pass_Received(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, _ = self._get_context(window, idx)
 
         if current_state == "in_transition":
@@ -799,7 +800,7 @@ class ErrorHandler:
         return window, handler_type
  
     def check_Recovery(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state == "in_possession":
@@ -956,10 +957,10 @@ class ErrorHandler:
     def check_Foul(self, current_state, window, idx):
         if current_state == "kick_off":
             return self.handle_kick_off(window, idx)
-        return window, None
+        return window, RAW
 
     def check_Error(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state in ["post_shot", "in_possession"]:
@@ -973,7 +974,7 @@ class ErrorHandler:
         return window, handler_type
 
     def check_Carry(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state in ["in_transition", "ball_neutral", "post_shot"]:
@@ -1083,7 +1084,7 @@ class ErrorHandler:
         return window, handler_type
 
     def check_Take_On(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state == "kick_off":
@@ -1163,7 +1164,7 @@ class ErrorHandler:
         return window, handler_type
     
     def check_Shot(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state in ["in_transition", "ball_neutral", "in_possession"]:
@@ -1196,7 +1197,7 @@ class ErrorHandler:
         return window, handler_type
 
     def check_Clearance(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         if current_state == "kick_off":
             return self.handle_kick_off(window, idx)
         elif current_state == "set_piece":
@@ -1207,7 +1208,7 @@ class ErrorHandler:
         return window, handler_type
     
     def check_Pass(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         if current_state == "in_transition": # in-possession 상태로 전이되는 액션이 생략된 경우.
@@ -1702,7 +1703,7 @@ class ErrorHandler:
         return window, handler_type
 
     def check_Cross(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         if current_state == "kick_off":
             return self.handle_kick_off(window, idx)
         else:
@@ -1711,7 +1712,7 @@ class ErrorHandler:
         return window, handler_type
     
     def remove_event_after_set_piece(self, current_state, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         # case1: 세트피스 관련 이벤트가 존재하지 않는 경우, 세트피스를 생성
@@ -1845,7 +1846,7 @@ class ErrorHandler:
         return window, handler_type
     
     def handle_kick_off(self, window, idx):
-        handler_type = None
+        handler_type = RAW
         raw_prev, valid_prev, cur, raw_next, valid_next = self._get_context(window, idx)
 
         # find kick-off team
@@ -1867,6 +1868,7 @@ class ErrorHandler:
         )
         if not has_kick_off:
             handler_type = INSERT
+   
             kwargs = {
                 "time_seconds": self._impute_backward_from_current(window, idx), # kick-off 이전에 가까운 시간으로 보간
 
@@ -1880,8 +1882,8 @@ class ErrorHandler:
 
                 "start_x": versa.config.field_length // 2,
                 "start_y": versa.config.field_width // 2,
-                "end_x": valid_next.iloc[0].start_x if not valid_next.empty else np.nan,
-                "end_y": valid_next.iloc[0].start_y if not valid_next.empty else np.nan,
+                "end_x": cur.start_x, # kick-off 패스 이후 액션의 시작 위치를 패스의 도착 위치로 설정
+                "end_y": cur.start_y, # kick-off 패스 이후 액션의 시작 위치를 패스의 도착 위치로 설정
                 
                 "handler_type": handler_type
             }

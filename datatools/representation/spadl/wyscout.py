@@ -56,6 +56,13 @@ def convert_to_actions(
     actions["action_id"] = range(len(actions))
     actions = _add_dribbles(actions)
 
+	# Verify that there are no missing values in start_x, start_y, end_x, and end_y columns.
+    if actions[["start_x", "start_y", "end_x", "end_y"]].isnull().any().any():
+        print(f"Missing values found in start_x, start_y, end_x, or end_y columns. game_id: {actions['game_id'].iloc[0]}")
+        print(actions[actions[["start_x", "start_y", "end_x", "end_y"]].isnull().any(axis=1)][["game_id", "original_event_id", "type_name", "result_name", "start_x", "start_y", "end_x", "end_y"]])
+        raise ValueError("Missing values found in start_x, start_y, end_x, or end_y columns. Please check the output above for details.")
+    assert actions[["start_x", "start_y", "end_x", "end_y"]].notna().all().all(), f"Missing values in start_x, start_y, end_x, or end_y columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
+
     return cast(DataFrame[SPADLSchema], actions)
 
 

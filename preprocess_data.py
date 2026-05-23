@@ -186,33 +186,33 @@ def convert_events_to_versa(provider, save_path, n_jobs):
         for row in competitions.itertuples()
     ]).reset_index(drop=True)
 
-    #games = games[games.game_id.isin([2576015])]
-    # wyscout
-    if provider == "wyscout":
-        wyscout_competition_id, wyscout_season_id = 28, 10078 # laliga, world cup
-        wyscout_game_id = [
-            2565554, 2565559, 2565577, 2565580, 
-            2565592, 2565603, 2565615, 2565626, 
-            2565629, 2565647, 2565653, 2565658, 
-            2565672, 2565681, 2565692, 2565704, 
-            2565711, 2565718, 2565737, 2565740, 
-            2565754, 2565759, 2565777, 2565781, 
-            2565791, 2565807, 2565817, 2565830, 
-            2565845, 2565856, 2565858, 2565874, 
-            2565889, 2565907, 2565884, 2565922
-        ]
-        games = games[
-            ((games.competition_id==wyscout_competition_id) & (games.season_id==wyscout_season_id)) |
-            (games.game_id.isin(wyscout_game_id))
-        ].reset_index(drop=True)
-    elif provider == "statsbomb":
-        games = games[
-        ((games.competition_id == 43) & (games.season_id == 3)) |
-        ((games.competition_id == 11) & (games.season_id == 1))
-        ].reset_index(drop=True)
-    else:
-        raise ValueError(f"Unsupported provider for versa representation: {provider}")
-    print(games)
+    #games = games[games.game_id.isin([2576048])]
+    # Evaluation Consistency Dataset (access quickly for analysis)
+    #if provider == "wyscout":
+    #     wyscout_competition_id, wyscout_season_id = 28, 10078 # laliga, world cup
+    #     wyscout_game_id = [
+    #         2565554, 2565559, 2565577, 2565580, 
+    #         2565592, 2565603, 2565615, 2565626, 
+    #         2565629, 2565647, 2565653, 2565658, 
+    #         2565672, 2565681, 2565692, 2565704, 
+    #         2565711, 2565718, 2565737, 2565740, 
+    #         2565754, 2565759, 2565777, 2565781, 
+    #         2565791, 2565807, 2565817, 2565830, 
+    #         2565845, 2565856, 2565858, 2565874, 
+    #         2565889, 2565907, 2565884, 2565922
+    #     ]
+    #     games = games[
+    #         ((games.competition_id==wyscout_competition_id) & (games.season_id==wyscout_season_id)) |
+    #         (games.game_id.isin(wyscout_game_id))
+    #     ].reset_index(drop=True)
+    # elif provider == "statsbomb":
+    #     games = games[
+    #     ((games.competition_id == 43) & (games.season_id == 3)) |
+    #     ((games.competition_id == 11) & (games.season_id == 1))
+    #     ].reset_index(drop=True)
+    # else:
+    #     raise ValueError(f"Unsupported provider for versa representation: {provider}")
+    # print(games)
     
     games_verbose = tqdm(list(games.itertuples()), desc="Loading game data")
     error_game_ids = []
@@ -243,25 +243,8 @@ def convert_events_to_versa(provider, save_path, n_jobs):
         df_errors = pd.concat(df_errors, ignore_index=True)
 
         return df_teams, df_players, df_actions_std, df_actions_full, df_errors
-
-        # TODO: remove simplified actions for now, as we are not sure about the mapping yet. We can add it later if needed.
-        # df_actions_simp = df_actions_full.copy()
-        # df_actions_simp[["type_name"]] = df_actions_simp.apply(
-        #     lambda x: pd.Series(
-        #         versa.simplify_versa_map.get(
-        #             (x.type_name, x.result_name), 
-        #             versa.simplify_versa_map.get((x.type_name, "*"), "Delete")
-        #         )
-        #     ),
-        #     axis=1,
-        # )
-        # df_actions_simp = df_actions_simp[df_actions_simp["type_name"] != "Delete"].reset_index(drop=True)
-        # df_actions_simp["type_id"] = df_actions_simp["type_name"].map(lambda t: versa.config.simply_actiontypes.index(t))
-        # df_actions_simp["action_id"] = range(len(df_actions_simp))  
-        
-        # return df_teams, df_players, df_actions_std, df_actions_full, df_actions_simp, df_errors
     
-    window_size = 5 #if provider in ["bepro", "statsbomb"] else 10 # wyscout has more action sequences, so we use a larger window size for validation
+    window_size = 5
     yaml_file = os.path.join(PROJECT_DIR, "datatools", "representation", "versa", "transitions.yaml")
     if n_jobs == 1:
         teams, players = [], []
@@ -335,8 +318,8 @@ if __name__ == "__main__":
         
         # versa representation
         python preprocess_data.py --provider bepro --representation versa --save_path ./data/processed/bepro/versa --n_jobs -1
-        python preprocess_data.py --provider statsbomb --representation versa --save_path ./data/wo_modify_processed/statsbomb/versa --n_jobs -1
-        python preprocess_data.py --provider wyscout --representation versa --save_path ./data/wo_modify_processed/wyscout/versa --n_jobs -1
+        python preprocess_data.py --provider statsbomb --representation versa --save_path ./data/processed/statsbomb/versa --n_jobs -1
+        python preprocess_data.py --provider wyscout --representation versa --save_path ./data/processed/wyscout/versa --n_jobs -1
         
         # all representations
         python preprocess_data.py --provider bepro --representation all --save_path ./data/processed/bepro --n_jobs -1

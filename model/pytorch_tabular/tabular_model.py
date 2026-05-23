@@ -32,6 +32,7 @@ from pytorch_lightning.callbacks.gradient_accumulation_scheduler import (
 from pytorch_lightning.tuner.tuning import Tuner
 from pytorch_lightning.utilities.model_summary import summarize
 from pytorch_lightning.utilities.rank_zero import rank_zero_only
+from pytorch_lightning.strategies import DDPStrategy
 from rich import print as rich_print
 from rich.pretty import pprint
 from sklearn.base import TransformerMixin
@@ -362,9 +363,12 @@ class TabularModel:
         if trainer_args_config["devices"] == -1:
             # Setting devices to auto if -1 so that lightning will use all available GPUs/CPUs
             trainer_args_config["devices"] = "auto"
+        
+        trainer_args_config["devices"] = [5]
         return pl.Trainer(
             logger=self.logger,
             callbacks=callbacks,
+            #strategy=DDPStrategy(find_unused_parameters=True) if torch.cuda.is_available() else None,
             **trainer_args_config,
         )
 

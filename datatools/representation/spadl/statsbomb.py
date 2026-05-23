@@ -114,9 +114,12 @@ def convert_to_actions(
     )
     actions = _fix_direction_of_play(actions, home_team_id)
     actions = _fix_clearances(actions)
-
+    
     actions["action_id"] = range(len(actions))
     actions = _add_dribbles(actions)
+    
+	# Verify that there are no missing values in start_x, start_y, end_x, and end_y columns.
+    assert actions[["start_x", "start_y", "end_x", "end_y"]].notna().all().all(), f"Missing values in start_x, start_y, end_x, or end_y columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
 
     return cast(DataFrame[SPADLSchema], actions)
 
@@ -206,6 +209,12 @@ def _convert_locations(locations: pd.Series, fidelity_version: int) -> npt.NDArr
             coordinates[i, 1] = (
                 spadlconfig.field_width - (loc[1] - 0.05) / 80 * spadlconfig.field_width
             )
+        else:
+            # TODO: log warning if location is not in expected format
+            # location에 값이 존재하지 않으면 np.empty는 초기화되지 않은 값을 반환하므로, 기존 메모리에 존재하는 이상한 값이 할당되버림
+            coordinates[i, 0] = np.nan
+            coordinates[i, 1] = np.nan
+   
     coordinates[:, 0] = np.clip(coordinates[:, 0], 0, spadlconfig.field_length)
     coordinates[:, 1] = np.clip(coordinates[:, 1], 0, spadlconfig.field_width)
     return coordinates

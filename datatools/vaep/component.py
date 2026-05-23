@@ -105,8 +105,8 @@ class XGBoostComponent(Binary_Component):
         train_X, train_Y = train_dataset.X, train_dataset.Y
         valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
 
-        #clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
-        clf = self.model_cls(**self.params["ModelConfig"]) # new instance
+        clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
+        #clf = self.model_cls(**self.params["ModelConfig"]) # new instance
         clf.fit(train_X, train_Y, eval_set=[(valid_X, valid_Y)])
         self.model = clf
 
@@ -121,8 +121,8 @@ class CatBoostComponent(Binary_Component):
         train_X, train_Y = train_dataset.X, train_dataset.Y
         valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
 
-        #clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
-        clf = self.model_cls(**self.params["ModelConfig"])
+        clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
+        #clf = self.model_cls(**self.params["ModelConfig"])
         clf.fit(train_X, train_Y, eval_set=[(valid_X, valid_Y)],
                     cat_features=categorical_cols, use_best_model=True)
         self.model = clf
@@ -138,8 +138,21 @@ class TabPFNComponent(Binary_Component):
         train_X, train_Y = train_dataset.X, train_dataset.Y
         valid_X, valid_Y = valid_dataset.X, valid_dataset.Y
 
+        # TabPFN doesn't support validation set, so we combine train and valid to train the final model.
+        train_X = pd.concat([train_X, valid_X], axis=0)
+        train_Y = np.concatenate([train_Y, valid_Y], axis=0)
+        print(f"TabPFN train size: {train_X.shape} samples, {train_X.shape} features.")
+        
+        # TabPFN은 데이터셋 크기를 최대 1,000,000개로 제한하므로 샘플링이 필요할 수 있음.
+        # train_Y의 클래스 비율을 유지하면서 최대 1,000,000개로 샘플링.
+        if len(train_X) > 1_000_000:
+            print(f"Sampling down to 1,000,000 samples for TabPFN training...")
+            from sklearn.model_selection import train_test_split
+            train_X, _, train_Y, _ = train_test_split(train_X, train_Y, train_size=1_000_000, stratify=train_Y, random_state=42)
+            print(f"After sampling, TabPFN train size: {train_X.shape} samples, {train_X.shape} features.")
+            
         #clf = CalibratedClassifierCV(self.model_cls(**self.params["ModelConfig"]), method='isotonic', cv=5, ensemble=True)
-        clf = self.model_cls(ignore_pretraining_limits=True)
+        clf = self.model_cls(**self.params["ModelConfig"])
         clf.fit(train_X, train_Y)
         self.model = clf
 
@@ -191,6 +204,7 @@ class DeepTabularComponent(Binary_Component):
             # project_name (str): The name of the project under which all runs will be logged. For Tensorboard this defines the folder under which the logs will be saved and for W&B it defines the project name
             # run_name (Optional[str]): The name of the run; a specific identifier to recognize the run. If leftblank, will be assigned an auto-generated name
             # log_target (str): Determines where logging happens - Tensorboard or W&B. Choices are:[`wandb`,`tensorboard`].
+            run_name = f'{self.params["experiment_name"]}/parameter',
             project_name=self.params["experiment_name"],    
             **self.params["ExperimentConfig"]
         )
@@ -217,6 +231,7 @@ class DeepTabularComponent(Binary_Component):
         train = pd.concat([train_X, train_Y], axis=1)
         valid = pd.concat([valid_X, valid_Y], axis=1)
 
+        # train, valid의 결측치가 존재하는 검사
         self.strategy = self.params["strategy"]
         if self.strategy is None:
             train_sampler = None
@@ -242,9 +257,9 @@ class DeepTabularComponent(Binary_Component):
         test_Y = pd.DataFrame(test_Y, columns=target)
 
         test = pd.concat([test_X, test_Y], axis=1)
-        preds = self.model.predict(test).iloc[:, 1] # if binary, col= ['False_probability', 'True_probability', 'prediction']
+        preds = self.model.predict(test).iloc[:, 1].to_numpy() # if binary, col= ['False_probability', 'True_probability', 'prediction']
 
-        metrics = self._get_metrics(test_Y.values.ravel(), preds.values)
+        metrics = self._get_metrics(test_Y.values.ravel(), preds)
         return metrics
 
     def predict(self, dataset):
@@ -254,7 +269,7 @@ class DeepTabularComponent(Binary_Component):
         test_Y = pd.DataFrame(test_Y, columns=target)
 
         test = pd.concat([test_X, test_Y], axis=1)
-        preds = self.model.predict(test).iloc[:, 1] # if binary, col= ['False_probability', 'True_probability', 'prediction']
+        preds = self.model.predict(test).iloc[:, 1].to_numpy() # if binary, col= ['False_probability', 'True_probability', 'prediction']
         
         Y_hat = pd.DataFrame(preds, index=test_X.index, columns=target)
         return Y_hat
@@ -317,8 +332,7 @@ class SequenceComponent(Binary_Component):
         )
 
         self.logger = TensorBoardLogger(
-            name="tensorboard_logs",
-            save_dir=self.params["experiment_name"],
+            save_dir=self.params["experiment_name"]
         )
         
         checkpoint_callback = ModelCheckpoint(

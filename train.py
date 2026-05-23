@@ -26,7 +26,6 @@ from model.sequence import UnifiedSequenceModel
 import datatools.vaep.component as vaep_component
 import datatools.vaep.dataset as vaep_dataset
 
-
 import datatools.correction.component as correction_component
 import datatools.correction.dataset as correction_dataset
 
@@ -48,9 +47,9 @@ component_dict = {
 }
 
 model_dict = {
-    "xgboost": xgboost.XGBClassifier if xgboost is not None else None,
-    "catboost": catboost.CatBoostClassifier if catboost is not None else None,
-    "tabpfn": tabpfn.TabPFNClassifier if tabpfn is not None else None,
+    "xgboost": xgboost.XGBClassifier,
+    "catboost": catboost.CatBoostClassifier,
+    "tabpfn": tabpfn.TabPFNClassifier,
     "tabnet": TabNetModelConfig,
     "tab_transformer": TabTransformerConfig,
     "ft_transformer": FTTransformerConfig,
@@ -176,9 +175,10 @@ def split_datasets(data_path_lst, representation, debug):
 
     # for quick smoke tests on the full pipeline
     if debug:
-        df_train_games = df_train_games.head(2).reset_index(drop=True)
-        df_valid_games = df_valid_games.head(2).reset_index(drop=True)
-        df_test_games = df_test_games.head(2).reset_index(drop=True)
+        n_head = 5
+        df_train_games = df_train_games.head(n_head).reset_index(drop=True)
+        df_valid_games = df_valid_games.head(n_head).reset_index(drop=True)
+        df_test_games = df_test_games.head(n_head).reset_index(drop=True)
         print(f"\nTest Dataset for Debug: Train = {df_train_games.shape[0]}, Valid = {df_valid_games.shape[0]}, Test = {df_test_games.shape[0]}")
     else:
         print(f"\nFull Dataset: Train = {df_train_games.shape[0]}, Valid = {df_valid_games.shape[0]}, Test = {df_test_games.shape[0]}")
@@ -249,7 +249,8 @@ def prepare_datasets(games, dataset_cls, args, split):
 def test(test_dataset, component):
     metrics = component.test(test_dataset)
     Y_hat = component.predict(test_dataset)
-
+    print(Y_hat)
+    
     df_preds = pd.concat([test_dataset.actions.reset_index(drop=True), test_dataset.targets.reset_index(drop=True), Y_hat.reset_index(drop=True)], axis=1)
     
     print("\n==== Test results ====")
@@ -282,6 +283,7 @@ if __name__ == "__main__":
     parser.add_argument('--label', type=str, default=None, help='Next Prediction horizon label (e.g., 15_seconds, 1_action, etc.).')
     parser.add_argument('--params_file', type=str, required=True, help='Path to the JSON file containing parameters')
     parser.add_argument('--debug', action='store_true', help='Run in debug mode with a small subset of data for quick testing.')
+    parser.add_argument('--test_only', action='store_true', help='Only run the test phase using a pre-trained model and skip training.')
 
     args = parser.parse_args()
     model_path = os.path.join(PROJECT_DIR, "stores", args.representation, args.model)
@@ -341,8 +343,13 @@ if __name__ == "__main__":
     valid_dataset = prepare_datasets(df_valid_games, dataset_cls, args, split="valid")
     test_dataset = prepare_datasets(df_test_games, dataset_cls, args, split="test")
 
-    component = train(train_dataset, valid_dataset, args, params)
-
+    if not args.test_only:
+        component = train(train_dataset, valid_dataset, args, params)
+    else:
+        # Load pre-trained component
+        with open(os.path.join(save_path, "component.pkl"), "rb") as f:
+            component = pickle.load(f)
+        print(f"Loaded pre-trained model from {component.best_ckpt}")
     # DDP spawns multiple processes; only rank 0 should run test & save results
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     if local_rank == 0:
@@ -351,3 +358,6 @@ if __name__ == "__main__":
         with open(os.path.join(save_path, "metrics.json"), "w") as f:
             json.dump(metrics, f)
         df_preds.to_csv(os.path.join(save_path, "df_preds.csv"), index=False)
+        
+        with open(os.path.join(save_path, "component.pkl"), "wb") as f:
+            pickle.dump(component, f)

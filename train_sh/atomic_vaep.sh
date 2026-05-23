@@ -4,11 +4,10 @@ python train.py \
 --representation atomic \
 --format std \
 --task vaep \
---model catboost \
+--model tab_transformer \
 --nb_prev_actions 3 \
 --label scores \
---params_file params.json \
---debug
+--params_file params.json
 
 python train.py \
 --trial 1 \
@@ -16,12 +15,10 @@ python train.py \
 --representation atomic \
 --format std \
 --task vaep \
---model catboost \
+--model tab_transformer \
 --nb_prev_actions 3 \
 --label concedes \
---params_file params.json \
---debug
-
+--params_file params.json
 
 python train.py \
 --trial 0 \
@@ -29,11 +26,10 @@ python train.py \
 --representation atomic \
 --format std \
 --task vaep \
---model transformer \
---nb_prev_actions 10 \
+--model tab_transformer \
+--nb_prev_actions 3 \
 --label scores \
---params_file params.json \
---debug
+--params_file params.json
 
 python train.py \
 --trial 1 \
@@ -41,8 +37,7 @@ python train.py \
 --representation atomic \
 --format std \
 --task vaep \
---model transformer \
---nb_prev_actions 10 \
+--model tab_transformer \
+--nb_prev_actions 3 \
 --label concedes \
---params_file params.json \
---debug
+--params_file params.json

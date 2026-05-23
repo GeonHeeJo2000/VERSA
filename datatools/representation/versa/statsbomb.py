@@ -13,7 +13,8 @@ from . import config as versaconfig
 from .base import (
 	_fix_clearances,
 	_fix_direction_of_play,
-	_unify_events
+	_unify_events,
+	shift_with_edge_fix,
 )
 from .schema import VERSASchema
 from .config import PRINT_COLS
@@ -81,11 +82,11 @@ def convert_to_actions(
 	else:
 		assert shot_fidelity_version in [1, 2], "shot_fidelity_version must be 1 or 2"
 
-	# event_id = "d772e230-271f-42ca-ae9e-9625dd99223b"
-	# # print(events[events["event_id"] == event_id])
-	# print(events[events["extra"].apply(lambda x: x.get("ball_recovery", {}).get("recovery_failure", False) == True)])
+	# event_id = "7e1291d0-90c9-46e5-8641-2ea858bc1384"
+	# print(events[events["event_id"] == event_id])
+	# #print(events[events["extra"].apply(lambda x: x.get("ball_recovery", {}).get("recovery_failure", False) == True)])
 	# # print(events[events["extra"].apply(lambda x: x.get("shot", {}).get("type", {}).get("name", None) == "Free Kick")])
-	# for i in events[events["extra"].apply(lambda x: x.get("ball_recovery", {}).get("recovery_failure", False) == True)].index:
+	# for i in events[events["event_id"] == event_id].index:
 	# 	print(f"\n==== i = {i}, tags = {events.at[i, 'extra']} ====")
 	# 	print(events.loc[i-3:i+7].iloc[:, :13])
 	# 	print(events.loc[i-3:i+7].iloc[:, 13:])
@@ -102,7 +103,7 @@ def convert_to_actions(
 		"Camera On", "Camera off", "Dribbled Past",
 		#, "Injury Stoppage", "Referee Ball-Drop",
 	])
- 
+
 	# TODO: 어드벤테이지 삭제
 	# advantage를 검출할 foul_committed_advantage 컬럼 정보가 없으므로 임시 제외
 	events = _drop_advantage(events)
@@ -143,7 +144,7 @@ def convert_to_actions(
 	events = _add_unknown_pass_outcome(events)
 
 	actions["game_id"] = events.game_id
-	actions["original_event_id"] = events.event_id
+	actions["original_event_id"] = events["event_id"].apply(lambda id: str(int(id)) if isinstance(id, (int, float)) else str(id))
 	actions["period_id"] = events.period_id
 	actions["time_seconds"] = pd.to_timedelta(events.timestamp).dt.total_seconds()
 	actions["team_id"] = events.team_id
@@ -191,25 +192,102 @@ def convert_to_actions(
 	actions["type_id"] = actions.type_name.apply(lambda x: versaconfig.actiontypes.index(x))
 	actions["result_id"] = actions.result_name.apply(lambda x: versaconfig.results.index(x))
 
-	#Debug: print surrounding events	
-	# if not surround_events.empty:
-	# 	print("\n=== Surrounding Events ===")
-	# 	print(events[events["event_id"].isin(["a2d63307-476f-40f3-a286-ca071b05716f", "328581a4-88d9-47bc-b0ee-cd9044975497"])])
-	# 	for idx in surround_events.index:
-	# 		print(f'({idx}): {surround_events.at[idx, "extra"]}')
-			
 	# 홈팀과 원정팀 플레이 방향 고정: 홈팀은 아래에서 위로, 원정팀은 위에서 아래로
 	actions = _fix_direction_of_play(actions, home_team_id)
 
 	# clearance 끝 위치 수정: 끝 위치가 기록된 데이터셋은 pass, shot, carry뿐이므로 별도로 clearance 끝 위치도 보간함
 	actions = _fix_clearances(actions)
-
+	actions = _fix_locations(actions)
+ 
 	actions = actions.reset_index(drop=True)
 	actions['action_id'] = range(len(actions))
+	
+	# Verify that there are no missing values in start_x, start_y, end_x, and end_y columns.
+	assert actions[["start_x", "start_y", "end_x", "end_y"]].notna().all().all(), f"Missing values in start_x, start_y, end_x, or end_y columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
 
 	return cast(DataFrame[VERSASchema], actions)
 
 Location = tuple[float, float]
+
+def _fix_locations(actions, diff_index_threshold = 5):
+	for _, period_actions in actions.groupby("period_id"):
+		for idx, row in period_actions.iterrows():                 
+			if row.type_name in ["Pass_Freekick", "Shot_Freekick", "Pass_Corner", "Shot_Corner", "Penalty Kick", "Throw-In", "Goal Kick"]:
+				# 예외 경우: 대부분의 Set Pieces는 Pass or Shot과 동시에 eventype이이 기록되기 때문에 _fix_shot_end_location에서 정의가 가능하다.
+				# 그러니 일부 이벤트는 Pass or Shot을 동시에 록하지 않아서 끝 위치가 존재함에도 대체되지가 않는 경우가 존재한다.
+				# 또한 Tackle, Duel과 같이 전혀 연관없는 이벤트에도 끝 위치를 기록하는 경우가 존재하므로 이벤트 타입에 따라 끝 위치를 다르게 정의한다
+				if pd.isna(row.end_x) or pd.isna(row.end_y):
+					if idx < len(period_actions)-1:
+						next_period_actions = period_actions[
+							(period_actions.index > idx) &
+							(period_actions.index < idx + diff_index_threshold) &
+							(period_actions[["start_x", "start_y"]].notna().all(axis=1))
+						]
+						period_actions.at[idx, "end_x"] = next_period_actions.iloc[0].start_x if not next_period_actions.empty else row.start_x
+						period_actions.at[idx, "end_y"] = next_period_actions.iloc[0].start_y if not next_period_actions.empty else row.start_y
+					else:
+						period_actions.at[idx, "end_x"] = row.start_x
+						period_actions.at[idx, "end_y"] = row.start_y
+			elif row.type_name in ["Catch", "Parry"]:
+				if pd.isna(row.start_x) or pd.isna(row.start_y):
+					if idx > 0:
+						period_actions.at[idx, "start_x"] = period_actions.at[idx-1, "end_x"]
+						period_actions.at[idx, "start_y"] = period_actions.at[idx-1, "end_y"]
+					elif idx < len(period_actions) - 1:
+						next_period_actions = period_actions[
+							(period_actions.index > idx) &
+							(period_actions.index < idx + diff_index_threshold) &
+							(period_actions[["start_x", "start_y"]].notna().all(axis=1))
+						]
+						period_actions.at[idx, "start_x"] = next_period_actions.iloc[0].start_x if not next_period_actions.empty else row.start_x
+						period_actions.at[idx, "start_y"] = next_period_actions.iloc[0].start_y if not next_period_actions.empty else row.start_y
+					else:
+						raise ValueError("Missing start location for Catch or Parry event, and no adjacent events to infer from.")
+      
+				period_actions.at[idx, "end_x"] = period_actions.at[idx, "start_x"]
+				period_actions.at[idx, "end_y"] = period_actions.at[idx, "start_y"]
+			elif row.type_name in ["Own Goal", "Goal", "Goal Conceded"]:
+				# 실책/득점이벤트는 끝 위치가 정의되지 않음
+				period_actions.at[idx, "end_x"] = row.start_x
+				period_actions.at[idx, "end_y"] = row.start_y
+			elif row.type_name in ["Duel", "Tackle", "Intervention", "Interception", "Block"]:
+				# 수비이벤트는 끝 위치가 정의되지 않음
+				period_actions.at[idx, "end_x"] = row.start_x
+				period_actions.at[idx, "end_y"] = row.start_y
+			elif row.type_name in ["Pass Received", "Cross Received", "Ball Received", "Recovery"]:
+				# 볼을 받는 이벤트는 끝 위치가 정의되지 않음
+				period_actions.at[idx, "end_x"] = row.start_x
+				period_actions.at[idx, "end_y"] = row.start_y
+			elif row.type_name in ["Foul", "Error", "Deflection", "Offside", "Pause"]:
+				# 끝 위치가 정의되지 않음
+				period_actions.at[idx, "end_x"] = row.start_x
+				period_actions.at[idx, "end_y"] = row.start_y
+			elif row.type_name in ["Take-On"]:
+				# 상대방을 돌파하는 이벤트는 끝 위치가 정의되지 않음
+				period_actions.at[idx, "end_x"] = row.start_x
+				period_actions.at[idx, "end_y"] = row.start_y
+			elif row.type_name in ["Carry", "Clearance", "Shot", "Pass", "Cross"]:
+				# 별도 처리
+				# Carry: 존재함
+				# Clearance: _fix_clearances
+				# Shot, Pass, Cross: 존재함
+				if pd.isna(row.end_x) or pd.isna(row.end_y):
+					if idx < len(period_actions) - 1:
+						next_period_actions = period_actions[
+							(period_actions.index > idx) &
+							(period_actions.index < idx + diff_index_threshold) &
+							(period_actions[["start_x", "start_y"]].notna().all(axis=1))
+						]
+						period_actions.at[idx, "end_x"] = next_period_actions.iloc[0].start_x if not next_period_actions.empty else row.start_x
+						period_actions.at[idx, "end_y"] = next_period_actions.iloc[0].start_y if not next_period_actions.empty else row.start_y
+					else:
+						period_actions.at[idx, "end_x"] = row.start_x
+						period_actions.at[idx, "end_y"] = row.start_y
+			else:
+				raise ValueError(f"Unexpected value: {row.type_name}")
+			
+		actions.update(period_actions)
+	return actions
 
 def _drop_foul_won(df_actions: pd.DataFrame) -> pd.DataFrame:
 	"""
@@ -484,7 +562,7 @@ def _insert_goal_conceded(df_events: pd.DataFrame) -> pd.DataFrame:
 		# 이벤트 변환
 		new_goal_conceded = {
 			"game_id": keeper_row.game_id,
-			"event_id": np.nan,
+			"event_id": f"{keeper_row.event_id}_goal_conceded", # 기존 event_id에 suffix를 붙여서 새로운 event_id 생성
 			"period_id": keeper_row.period_id,
 			"timestamp": keeper_row.timestamp,
 			"second": keeper_row.second,
@@ -547,9 +625,34 @@ def _convert_pause(df_events: pd.DataFrame, diff_index_threshold = 5) -> pd.Data
 	df_events_pause = df_events[df_events.apply(is_pause, axis=1)].copy()
 
 	if not df_events_pause.empty:
-		df_events_pause["type"] = "Pause"
 		is_first_pause = df_events_pause.index.to_series().diff().fillna(diff_index_threshold + 1) > diff_index_threshold # 연속된 Pause 이벤트 중 첫 번째 이벤트만 변환
 		df_events_pause = df_events_pause[is_first_pause]
+		df_events_pause["type"] = "Pause"
+
+		for idx, pause_row in df_events_pause.iterrows():
+			if isinstance(pause_row.location, list) and len(pause_row.location) in [2, 3]: # 위치 정보가 이미 존재하는 경우,
+				continue
+			
+			prev_events = df_events[
+				(df_events["period_id"] == pause_row["period_id"]) &
+				(df_events["index"] < pause_row["index"]) &
+				(df_events["index"] - pause_row["index"] >= -diff_index_threshold) & # Pause 이벤트 이전 일정 인덱스 범위 내의 이벤트만 고려
+				(pd.notna(df_events["location"])) &
+				(df_events["location"].apply(lambda loc: isinstance(loc, list) and len(loc) in [2, 3])) # 위치 정보가 유효한 이벤트만 고려
+			]
+			next_events = df_events[
+				(df_events["period_id"] == pause_row["period_id"]) &
+				(df_events["index"] > pause_row["index"]) &
+				(df_events["index"] - pause_row["index"] <= diff_index_threshold) & # Pause 이벤트 이후 일정 인덱스 범위 내의 이벤트만 고려
+				(pd.notna(df_events["location"])) &
+				(df_events["location"].apply(lambda loc: isinstance(loc, list) and len(loc) in [2, 3])) # 위치 정보가 유효한 이벤트만 고려
+			]
+			if next_events.empty:
+				if prev_events.empty:
+					raise ValueError(f"유효한 위치 정보를 가진 이벤트가 없습니다: {pause_row}")
+				df_events_pause.at[idx, "location"] = prev_events["location"].values[-1]
+			else:
+				df_events_pause.at[idx, "location"] = next_events["location"].values[0]
 
 		df_events = pd.concat([df_events, df_events_pause], ignore_index=True)
 		df_events = df_events.sort_values(["period_id", "timestamp", "index"], kind="mergesort")
@@ -559,6 +662,7 @@ def _convert_pause(df_events: pd.DataFrame, diff_index_threshold = 5) -> pd.Data
 		
 	
 def _add_goalkeeper_height(df_events: pd.DataFrame) -> pd.DataFrame:
+    
 	"""Insert paired duel actions.
 
 	This function ensures that duels (type 1) in the StatsBomb event data are
@@ -716,7 +820,7 @@ def _convert_locations(locations: pd.Series, fidelity_version: int) -> npt.NDArr
 	# +-----+------+
 	cell_side = 0.1 if fidelity_version == 2 else 1.0
 	cell_relative_center = cell_side / 2
-	coordinates = np.empty((len(locations), 2), dtype=float)
+	coordinates = np.empty((len(locations), 2), dtype=float) # default: ()
 	for i, loc in enumerate(locations):
 		if isinstance(loc, list) and len(loc) == 2:
 			coordinates[i, 0] = (loc[0] - cell_relative_center) / 120 * versaconfig.field_length
@@ -732,6 +836,11 @@ def _convert_locations(locations: pd.Series, fidelity_version: int) -> npt.NDArr
 			coordinates[i, 1] = (
 				versaconfig.field_width - (loc[1] - 0.05) / 80 * versaconfig.field_width
 			)
+		else:
+			# TODO: log warning if location is not in expected format
+			# location에 값이 존재하지 않으면 np.empty는 초기화되지 않은 값을 반환하므로, 기존 메모리에 존재하는 이상한 값이 할당되버림
+			coordinates[i, 0] = np.nan
+			coordinates[i, 1] = np.nan
 	coordinates[:, 0] = np.clip(coordinates[:, 0], 0, versaconfig.field_length)
 	coordinates[:, 1] = np.clip(coordinates[:, 1], 0, versaconfig.field_width)
 	return coordinates
@@ -794,11 +903,14 @@ def _parse_event_as_non_action(row: pd.Series) -> tuple[str, str, str]:
 
 def _parse_pass_event(row: pd.Series) -> tuple[str, str, str]:
 	pass_type = row.extra.get("pass", {}).get("type", {}).get("name", None)
+	cross_type = row.extra.get("pass", {}).get("cross", False)
 	outcome = row.extra.get("pass", {}).get("outcome", {}).get("name", None)
 	body_part = row.extra.get("pass", {}).get("body_part", {}).get("name", None)
 
 	# 패스 유형
-	if pass_type == "Free Kick":
+	if cross_type:
+		a = "Cross"
+	elif pass_type == "Free Kick":
 		a = "Pass_Freekick"
 	elif pass_type == "Corner":
 		a = "Pass_Corner"

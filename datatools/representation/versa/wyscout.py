@@ -149,14 +149,14 @@ def convert_to_actions(
 	
 	actions = pd.DataFrame()
 	actions["game_id"] = events.game_id
-	actions["original_event_id"] = events.event_id
+	actions["original_event_id"] = events.event_id.apply(lambda id: str(int(id)) if isinstance(id, (int, float)) else str(id))
 	actions["period_id"] = events.period_id
 	actions["time_seconds"] = (events.milliseconds / 1000).astype(float)
 	
 	actions["team_id"] = events.team_id
 	actions["player_id"] = events.player_id
 	
-	actions["relative_event_id"] = events.relative_event_id
+	actions["relative_event_id"] = events.relative_event_id.apply(lambda id: str(int(id)) if pd.notna(id) and isinstance(id, (int, float)) else str(id) if isinstance(id, str) else np.nan)
 	actions["relative_time_seconds"] = (events.relative_milliseconds / 1000).astype(float)
 	actions["relative_team_id"] = events.relative_team_id
 	actions["relative_player_id"] = events.relative_player_id
@@ -200,6 +200,9 @@ def convert_to_actions(
 
 	actions = actions.reset_index(drop=True)
 	actions['action_id'] = range(len(actions))
+
+	# Verify that there are no missing values in start_x, start_y, end_x, and end_y columns.
+	assert actions[["start_x", "start_y", "end_x", "end_y"]].notna().all().all(), f"Missing values in start_x, start_y, end_x, or end_y columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
 
 	return cast(DataFrame[VERSASchema], actions)
 
@@ -318,8 +321,8 @@ def _fix_end_location(actions):
 				# but, this logic makes the attacking direction wrong.
 				# period_actions.at[idx, "end_x"] = row.end_x
 				# period_actions.at[idx, "end_y"] = row.end_y
-				period_actions.at[idx, "start_x"] = period_actions.at[idx, "end_x"]
-				period_actions.at[idx, "start_y"] = period_actions.at[idx, "end_y"]
+				period_actions.at[idx, "end_x"] = period_actions.at[idx, "start_x"]
+				period_actions.at[idx, "end_y"] = period_actions.at[idx, "start_y"]
 			elif row.type_name in ["Own Goal", "Goal", "Goal Conceded"]:
 				# 실책/득점이벤트는 끝 위치가 정의되지 않음
 				period_actions.at[idx, "end_x"] = row.start_x
@@ -1420,127 +1423,6 @@ def convert_touches(df_events: pd.DataFrame) -> pd.DataFrame:
 		df_events = pd.concat([df_events, df_events_carry], ignore_index=True)
 		df_events = df_events.sort_values(["period_id", "milliseconds"], kind="mergesort")
 		df_events = df_events.reset_index(drop=True)
-
-	return df_events
-
-def convert_touches1(df_events: pd.DataFrame) -> pd.DataFrame:
-	"""Convert Wyscout Touch events to VERSA actions.
-	# https://dataglossary.wyscout.com/touch/
-		### 상세 설명 
-
-		* Touch(터치) 는 의도적인 터치와 비의도적인 터치 모두에 태그될 수 있습니다. 예를 들어, 볼 디플렉션(공의 굴절) 같은 상황(자책골 포함)도 이에 해당합니다. 
-		* 다른 액션이 없는 경우, 선수가 공을 받아 상당한 거리 동안 컨트롤하며 이동할 때(예: Progressive run) `Touch`가 태그됩니다. -> 드리블 변환
-		* 선수가 페널티 지역 라인이나 센터 라인을 넘을 때, 중요한 구역에서의 움직임을 표시하기 위해 `Touch`가 태그됩니다. -> 제거
-		* 패스의 방향이 바뀌는 경우(앞뒤 전환 등), 그 지점을 나타내기 위해 `Touch`가 태그됩니다. -> 패스 변환
-
-		------------------
-
-		### 속성 (Attributes)
-
-		* Missed: No / Missed (API tagId: 1302) / Dummy (API tagId: 1301)
-		* Missed 터치는, 공을 터치하려다 실패한 시도를 의미하며 “missed ball”로 태그됩니다. -> 제거
-		* Dummy miss는 선수가 의도적으로 공을 건드리지 않고, 동료에게 공을 가게 하거나 수비수를 속이려는 상황에서 사용됩니다. -> 제거
-
-  
-	1. 공을 터치하지 못한 경우: feint, missed_ball 태그가 있는 경우, 제거. card를 받는 경우 핸드볼 파울이 이어서 발생하므로 handball_foul만 남기고 touch 제거
-	2. 인터셉션인데, 루즈볼 상황을 발생시킨 경우: dangerous_ball_lost(or assist) + interception 태그가 모두 있는 경우, intervention으로 변환
-	Parameters
-	----------
-	df_events : pd.DataFrame
-		Wyscout event dataframe
-
-	Returns
-	-------
-	pd.DataFrame
-		Wyscout event dataframe with Touch events converted to SPADL actions.
-	"""
-
-	# 실패한 receive(feint, missed_ball): 공을 터치하지 않은 경우, VERSA에 포함되지 않음
-	failed_touch_cond = (
-		(df_events.subtype_name == "Touch") & 
-		(
-			(df_events.tags.apply(lambda tags: any(t["name"] in ["feint", "missed_ball", "yellow_card", "red_card"] for t in tags))) | # failed touch인 경우 제거
-			(df_events.tags.apply(lambda tags: len(tags) == 1) & df_events.tags.apply(lambda tags: any(t["name"] == "dangerous_ball_lost" for t in tags))) # only dangerous_ball_lost tag인 경우 제외
-		)   
-	)
-	df_events = df_events[~failed_touch_cond].reset_index(drop=True)
-
-	touch_cond = df_events.subtype_name == "Touch"
-	interception_cond = df_events.tags.apply(lambda tags: any(t["name"] == "interception" for t in tags))
-	loose_ball_cond = df_events.tags.apply(lambda tags: any(t["name"] in ["dangerous_ball_lost", "assist"] for t in tags))
-	key_pass_cond = df_events.tags.apply(lambda tags: any(t["name"] == "key_pass" for t in tags))   
-	assist_cond = df_events.tags.apply(lambda tags: any(t["name"] == "assist" for t in tags))
-	empty_cond = df_events.tags.apply(lambda tags: len(tags) == 0)
-
-	# Blocked: previouse blocked + interception -> (1) Block / (2) Deflection / (3) Hit
-	prev_df_events = shift_with_edge_fix(df_events, shift_value=1)
-	prev_block_cond = prev_df_events.tags.apply(lambda tags: any(t["name"] == "blocked" for t in tags))
-	prev_shot_cond = prev_df_events.type_name == "Shot"
-	same_team_cond = prev_df_events.team_id == df_events.team_id
-
-	# (1) 의도적으로 상대 선수의 슈팅(or 패스)을 막은 경우
-	# block_cond = touch_cond & interception_cond & prev_block_cond & ~same_team_cond # intentional touch
-	# df_events.loc[block_cond, ["type_id", "subtype_id"]] = np.nan, np.nan
-	# df_events.loc[block_cond, ["type_name", "subtype_name"]] = "Block", "Block"
-
-	# # (2) 의도하지 않게 팀원의 슈팅에 터치한 경우
-	# deflection_cond = touch_cond & interception_cond & prev_block_cond & same_team_cond & prev_shot_cond # unintentional touch after shot
-	# df_events.loc[deflection_cond, ["type_id", "subtype_id"]] = np.nan, np.nan
-	# df_events.loc[deflection_cond, ["type_name", "subtype_name"]] = "Deflection", "Deflection"
-
-	# # (3) 의도하지 않게 팀원의 패스에 터치한 경우
-	# hit_cond = touch_cond & interception_cond & prev_block_cond & same_team_cond & ~prev_shot_cond # unintentional touch after non-shot
-	# df_events.loc[hit_cond, ["type_id", "subtype_id"]] = np.nan, np.nan
-	# df_events.loc[hit_cond, ["type_name", "subtype_name"]] = "Deflection", "Deflection"
-	
-	# TODO: merge (1), (2), (3) into Block in versa.
-	block_cond = touch_cond & interception_cond & prev_block_cond
-	df_events.loc[block_cond, ["type_id", "subtype_id"]] = np.nan, np.nan
-	df_events.loc[block_cond, ["type_name", "subtype_name"]] = "Block", "Block"
-	df_events.loc[block_cond, "event_types"] = [{"event_type": {"id": np.nan, "name": "Block"}, "outcome": {"id": np.nan, "name": "Successful"}} for _ in range(block_cond.sum())]
-
-	# 우선 처리된 경우 제외
-	# ex) block + intervention 조건이 동시에 만족하는 경우, block으로 우선 처리
-	# except_cond = block_cond | deflection_cond | hit_cond
-	except_cond = block_cond # TODO: merge (1), (2), (3) into Block in versa, then update except_cond accordingly
-
-	# Intervention: interception + loose_ball situation
-	# block이 없는 것 중에서, loose ball 상황을 발생시킨 경우
-	intervention_cond = touch_cond & interception_cond & loose_ball_cond & ~except_cond # creating loose ball situation where the player failed to regain possession
-	df_events.loc[intervention_cond, ["type_id", "subtype_id"]] = np.nan, np.nan
-	df_events.loc[intervention_cond, ["type_name", "subtype_name"]] = "Intervention", "Intervention"
-	df_events.loc[intervention_cond, "event_types"] = [{"event_type": {"id": np.nan, "name": "Intervention"}, "outcome": {"id": np.nan, "name": "Successful"}} for _ in range(intervention_cond.sum())]
-	except_cond = except_cond | intervention_cond
-
-	# Pass: key_pass or assist without interception
-	# block이 우연히 패스로 연결된 경우(except_cond)는 제외
-	pass_cond = (
-		(touch_cond & key_pass_cond & ~except_cond) | # touch + key pass
-		(touch_cond & ~interception_cond & assist_cond & ~except_cond) # touch + assist without interception
-	)
-	df_events.loc[pass_cond, ["type_id", "subtype_id"]] = 8, 85  # Pass, Simple pass
-	df_events.loc[pass_cond, ["type_name", "subtype_name"]] = "Pass", "Simple pass"
-	df_events.loc[pass_cond, "event_types"] = [{"event_type": {"id": np.nan, "name": "Pass"}, "outcome": {"id": np.nan, "name": "accurate"}} for _ in range(pass_cond.sum())]
-	except_cond = except_cond | pass_cond
-
-	# Interception: interception without loose_ball situation
-	new_interception_cond = touch_cond & interception_cond & ~except_cond
-	df_events.loc[new_interception_cond, ["type_id", "subtype_id"]] = np.nan, np.nan
-	df_events.loc[new_interception_cond, ["type_name", "subtype_name"]] = "Interception", "Interception"
-	df_events.loc[new_interception_cond, "event_types"] = [{"event_type": {"id": np.nan, "name": "Interception"}, "outcome": {"id": np.nan, "name": "Successful"}} for _ in range(new_interception_cond.sum())]
-	except_cond = except_cond | new_interception_cond
-
-	# Dribble: empty tag or touch without interception
-	dribble_cond = (
-		(touch_cond & empty_cond) |
-		(touch_cond & ~interception_cond & ~except_cond)
-	)
-	df_events.loc[dribble_cond, ["type_id", "subtype_id"]] = 7, 70  # Others on the ball, Acceleration
-	df_events.loc[dribble_cond, ["type_name", "subtype_name"]] = "Others on the ball", "Acceleration"
-	df_events.loc[dribble_cond, "event_types"] = [{"event_type": {"id": np.nan, "name": "Others on the ball"}, "outcome": {"id": np.nan, "name": "Successful"}} for _ in range(dribble_cond.sum())]
-
-	if "Touch" in df_events.loc[touch_cond, "subtype_name"].values: # For debugging: if there are still Touch events that were not converted.
-		raise ValueError(f"\nEverything (Touch) doesn't work well for touch conversion.\n{df_events[df_events.subtype_name == 'Touch']}")
 
 	return df_events
 

@@ -109,9 +109,64 @@ def convert_to_actions(
 
     actions["action_id"] = range(len(actions))
     actions = _add_dribbles(actions) # TODO: _add_dribbles_after_receive가 더 정확하게 드리블 생성 가능함. 단, baseline을 위해 제외함
+    actions = _fix_end_location(actions)
+
+	# Verify that there are no missing values in start_x, start_y, end_x, and end_y columns.
+    assert actions[["start_x", "start_y", "end_x", "end_y"]].notna().all().all(), f"Missing values in start_x, start_y, end_x, or end_y columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
 
     return cast(DataFrame[SPADLSchema], actions)
 
+def _fix_end_location(actions):
+    actions = actions.copy()
+    actions["type_name"] = actions.type_id.apply(lambda id: spadlconfig.actiontypes[id]) # for debugging
+    
+    for _, period_actions in actions.groupby("period_id"):
+        for idx, row in period_actions.iterrows():
+            if row.type_name in ["freekick_crossed", "freekick_short", "corner_crossed", "corner_short", "shot_penalty", "shot_freekick", "throw_in", "goalkick"]:
+                # 예외 경우: 대부분의 Set Pieces는 Pass or Shot과 동시에 eventype이이 기록되기 때문에 _fix_shot_end_location에서 정의가 가능하다.
+                # 그러니 일부 이벤트는 Pass or Shot을 동시에 록하지 않아서 끝 위치가 존재함에도 대체되지가 않는 경우가 존재한다.
+                # 또한 Tackle, Duel과 같이 전혀 연관없는 이벤트에도 끝 위치를 기록하는 경우가 존재하므로 이벤트 타입에 따라 끝 위치를 다르게 정의한다
+                if pd.isna(row.end_x) or pd.isna(row.end_y):
+                    if idx < len(period_actions) - 1:
+                        period_actions.at[idx, "end_x"] = period_actions.at[idx+1, "start_x"]
+                        period_actions.at[idx, "end_y"] = period_actions.at[idx+1, "start_y"]
+                    else:
+                        period_actions.at[idx, "end_x"] = row.start_x
+                        period_actions.at[idx, "end_y"] = row.start_y
+            elif row.type_name in ["keeper_save", "keeper_claim", "keeper_punch", "keeper_pick_up"]:
+                # 위 3가지 이벤트는 끝 위치 = 시작 위치 동일
+                period_actions.at[idx, "end_x"] = row.start_x
+                period_actions.at[idx, "end_y"] = row.start_y
+            elif row.type_name in ["tackle", "interception"]:
+                # 수비이벤트는 끝 위치가 정의되지 않음
+                period_actions.at[idx, "end_x"] = row.start_x
+                period_actions.at[idx, "end_y"] = row.start_y
+            elif row.type_name in ["foul", "bad_touch"]:
+                # 끝 위치가 정의되지 않음
+                period_actions.at[idx, "end_x"] = row.start_x
+                period_actions.at[idx, "end_y"] = row.start_y
+            elif row.type_name in ["take_on"]:
+                # 상대방을 돌파하는 이벤트는 끝 위치가 정의되지 않음
+                period_actions.at[idx, "end_x"] = row.start_x
+                period_actions.at[idx, "end_y"] = row.start_y
+            elif row.type_name in ["dribble", "clearance", "shot", "pass", "cross"]:
+                # 별도 처리
+                # dribble: _fix_dribble
+                # clearance: _fix_clearances
+                # shot, pass, cross: _convert_pass_locations, _convert_shot_locations
+                if pd.isna(row.end_x) or pd.isna(row.end_y):
+                    if idx < len(period_actions) - 1:
+                        period_actions.at[idx, "end_x"] = period_actions.at[idx+1, "start_x"]
+                        period_actions.at[idx, "end_y"] = period_actions.at[idx+1, "start_y"]
+                    else:
+                        period_actions.at[idx, "end_x"] = row.start_x
+                        period_actions.at[idx, "end_y"] = row.start_y
+            else:
+                raise ValueError(f"Unexpected value: {row.type_name}")
+            
+        actions.update(period_actions)
+    return actions.drop(columns=["type_name"])
+    
 def _sort_sequence(df_events: pd.DataFrame, sequences: pd.DataFrame) -> pd.DataFrame:
     """
         Bepro 데이터는 이벤트가 발생한 순서대로 정렬되어 있지 않음.

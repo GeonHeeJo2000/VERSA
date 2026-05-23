@@ -21,10 +21,11 @@ class Validator:
         self.window_size = window_size
 
         self.ablation_config = {
+            RAW: True, # always true.
             INSERT: True,
             DELETE: True,
             SWAP: True,
-            MODIFY: False
+            MODIFY: True,
         }
 
         self.state_machine = None

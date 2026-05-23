@@ -11,6 +11,12 @@
 # Ignore pkl files
 *.pkl
 
+# Ignore model files
+*.pt
+*.yaml
+*.ckpt
+*saved_models*
+
 # Ignore Test files
 p.py
 t.py

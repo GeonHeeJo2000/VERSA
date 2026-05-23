@@ -38,6 +38,9 @@ def convert_to_atomic(actions: DataFrame[SPADLSchema]) -> DataFrame[AtomicSPADLS
     atomic_actions = _convert_columns(atomic_actions)
     atomic_actions = _simplify(atomic_actions)
 
+	# Verify that there are no missing values in x, y, dx, and dy columns.
+    assert atomic_actions[["x", "y", "dx", "dy"]].notna().all().all(), f"Missing values in x, y, dx, or dy columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
+
     return cast(DataFrame[AtomicSPADLSchema], atomic_actions)
 
 # 패스의 결과로 receival, interception, out, offside를 삽입함
@@ -115,6 +118,7 @@ def _extra_from_passes(actions: pd.DataFrame) -> pd.DataFrame:
     actions = pd.concat([actions, extra], ignore_index=True, sort=False)
     actions = actions.sort_values(["game_id", "period_id", "action_id"]).reset_index(drop=True)
     actions["action_id"] = range(len(actions))
+
     return actions
 
 

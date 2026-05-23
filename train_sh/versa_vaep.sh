@@ -2,25 +2,47 @@ python train.py \
 --trial 0 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
 --representation versa \
---format full \
+--format std \
 --task vaep \
---model catboost \
+--model tab_transformer \
 --nb_prev_actions 3 \
 --label scores \
---params_file params.json \
---debug
+--params_file params.json
 
 python train.py \
 --trial 1 \
 --data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
 --representation versa \
---format full \
+--format std \
 --task vaep \
---model catboost \
+--model tab_transformer \
 --nb_prev_actions 3 \
 --label concedes \
---params_file params.json \
---debug
+--params_file params.json
+
+python train.py \
+--trial 2 \
+--data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
+--representation versa \
+--format full \
+--task vaep \
+--model tab_transformer \
+--nb_prev_actions 3 \
+--label scores \
+--params_file params.json
+
+
+python train.py \
+--trial 3 \
+--data_path data/processed/bepro data/processed/statsbomb data/processed/wyscout \
+--representation versa \
+--format full \
+--task vaep \
+--model tab_transformer \
+--nb_prev_actions 3 \
+--label concedes \
+--params_file params.json
+
 
 python train.py \
 --trial 0 \

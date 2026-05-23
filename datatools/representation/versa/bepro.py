@@ -60,7 +60,7 @@ def convert_to_actions(
 
     actions = pd.DataFrame()
     actions["game_id"] = events.game_id.astype(int)
-    actions["original_event_id"] = events.event_id
+    actions["original_event_id"] = events.event_id.apply(lambda id: str(int(id)) if isinstance(id, (int, float)) else str(id))
     actions["period_id"] = events.period_id.astype(int)
 
     # convert minute to absolute second
@@ -85,7 +85,7 @@ def convert_to_actions(
     actions["team_id"] = events.team_id
     actions["player_id"] = events.player_id
     
-    actions["relative_event_id"] = events.relative_event_id
+    actions["relative_event_id"] = events.relative_event_id.apply(lambda id: str(int(id)) if pd.notna(id) and isinstance(id, (int, float)) else str(id) if isinstance(id, str) else np.nan)
     actions["relative_team_id"] = events.relative_player_id.map(events.groupby("player_id")["team_id"].first())
     actions["relative_player_id"] = events.relative_player_id
 
@@ -128,7 +128,10 @@ def convert_to_actions(
 
     actions = actions.reset_index(drop=True)
     actions['action_id'] = range(len(actions))
-    
+
+	# Verify that there are no missing values in start_x, start_y, end_x, and end_y columns.
+    assert actions[["start_x", "start_y", "end_x", "end_y"]].notna().all().all(), f"Missing values in start_x, start_y, end_x, or end_y columns after location fixing. Please check Game ID {actions.game_id.iloc[0]} for more details."
+
     return cast(DataFrame[VERSASchema], actions)
 
 def _fix_results(events: pd.DataFrame) -> pd.Series:

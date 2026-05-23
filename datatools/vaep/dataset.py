@@ -47,6 +47,7 @@ class TabularDataset(Dataset):
             self.get_actions(game) 
             for game in tqdm(list(self.games.itertuples()),desc=f"Loading actions")
         ], axis=0).reset_index(drop=True)
+
         self.xfns = self.get_xfns()
         self.yfns = self.get_yfns()
         
@@ -137,9 +138,14 @@ class TabularDataset(Dataset):
         return encoding_map_dict[self.representation]
     
     def get_actions(self, game: pd.Series) -> pd.DataFrame:
-        if self.representation in ["spadl", "atomic"]:
+        if self.representation == "spadl":
             with pd.HDFStore(game.data_path) as store:
                 actions = store[f"actions/game_{game.game_id}"]
+            assert actions[["start_x", "start_y", "end_x", "end_y"]].notnull().all().all(), f"SPADL actions should not have missing location values, but found in game_id {game.game_id}"
+        elif self.representation == "atomic":
+            with pd.HDFStore(game.data_path) as store:
+                actions = store[f"actions/game_{game.game_id}"]
+            assert actions[["x", "y", "dx", "dy"]].notnull().all().all(), f"Atomic actions should not have missing location values, but found in game_id {game.game_id}"
         elif self.representation == "versa":
             if self.format == "std":
                 with pd.HDFStore(game.data_path) as store:
@@ -152,6 +158,8 @@ class TabularDataset(Dataset):
                 actions = actions[actions["type_name"] != "Pause"].reset_index(drop=True)
             else:
                 raise ValueError(f"Unsupported format: {self.format}")
+            assert actions[["start_x", "start_y", "end_x", "end_y"]].notnull().all().all(), f"VERSA actions should not have missing location values, but found in game_id {game.game_id}"
+            
         else:
             raise ValueError(f"Unsupported representation: {self.representation}")
         
