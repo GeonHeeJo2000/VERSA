@@ -47,7 +47,10 @@ class TabularDataset(Dataset):
             self.get_actions(game) 
             for game in tqdm(list(self.games.itertuples()),desc=f"Loading actions")
         ], axis=0).reset_index(drop=True)
-
+        self.actions_dict = {game_id: self.actions[self.actions.game_id == game_id].reset_index(drop=True) for game_id in self.games.game_id}
+        print(f"==== Handler type distribution for representation {self.representation} and format {self.format} ====")
+        print(self.actions["handler_type"].value_counts())
+        
         self.xfns = self.get_xfns()
         self.yfns = self.get_yfns()
         
@@ -169,7 +172,8 @@ class TabularDataset(Dataset):
     def compute_features(self) -> pd.DataFrame:
         frames = []
         for game in tqdm(list(self.games.itertuples()), desc="Computing tabular features", total=len(self.games)):
-            actions = self.get_actions(game)
+            #actions = self.get_actions(game)
+            actions = self.actions_dict[game.game_id]
             actions["home_away"] = actions.team_id == game.home_team_id
 
             gamestates = self.feature_func.gamestates(actions, self.nb_prev_actions)
@@ -182,7 +186,8 @@ class TabularDataset(Dataset):
     def compute_labels(self) -> pd.DataFrame:
         frames = []
         for game in tqdm(list(self.games.itertuples()), desc="Computing VAEP labels", total=len(self.games)):
-            actions = self.get_actions(game)
+            #actions = self.get_actions(game)
+            actions = self.actions_dict[game.game_id]
             labels = pd.concat(
                 [fn(actions, **params).rename(columns={fn.__name__: name}) for fn, params, name in self.yfns],
                 axis=1,
@@ -216,8 +221,8 @@ class TabularDataset(Dataset):
                 # self.feature_func.bodypart,
                 # self.feature_func.bodypart_onehot,
 
-                self.feature_func.result,
-                self.feature_func.result_onehot,
+                # self.feature_func.result,
+                # self.feature_func.result_onehot,
 
                 self.feature_func.goalscore,
 
@@ -314,6 +319,10 @@ class SequenceDataset(TabularDataset):
             self.get_actions(game) 
             for game in tqdm(list(self.games.itertuples()),desc=f"Loading actions")
         ], axis=0).reset_index(drop=True)
+        self.actions_dict = {game_id: self.actions[self.actions.game_id == game_id].reset_index(drop=True) for game_id in self.games.game_id}
+        # print(f"==== Handler type distribution for representation {self.representation} and format {self.format} ====")
+        # print(self.actions["handler_type"].value_counts())
+        
         self.xfns = self.get_xfns()
         self.yfns = self.get_yfns()
 
@@ -338,7 +347,8 @@ class SequenceDataset(TabularDataset):
     def compute_features(self) -> list[pd.DataFrame]:
         per_t = [[] for _ in range(self.nb_prev_actions)]
         for game in tqdm(list(self.games.itertuples()), desc="Computing tabular features", total=len(self.games)):
-            actions = self.get_actions(game)
+            #actions = self.get_actions(game)
+            actions = self.actions_dict[game.game_id]
             actions["home_away"] = actions.team_id == game.home_team_id
             
             # List[DataFrame] of length nb_prev_actions, each DataFrame has one row per action and columns for gamestate features at that time

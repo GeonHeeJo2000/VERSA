@@ -175,7 +175,7 @@ def split_datasets(data_path_lst, representation, debug):
 
     # for quick smoke tests on the full pipeline
     if debug:
-        n_head = 5
+        n_head = 2
         df_train_games = df_train_games.head(n_head).reset_index(drop=True)
         df_valid_games = df_valid_games.head(n_head).reset_index(drop=True)
         df_test_games = df_test_games.head(n_head).reset_index(drop=True)
@@ -247,8 +247,8 @@ def prepare_datasets(games, dataset_cls, args, split):
     return dataset
 
 def test(test_dataset, component):
-    metrics = component.test(test_dataset)
-    Y_hat = component.predict(test_dataset)
+    metrics, Y_hat = component.test(test_dataset)
+    #Y_hat = component.predict(test_dataset)
     print(Y_hat)
     
     df_preds = pd.concat([test_dataset.actions.reset_index(drop=True), test_dataset.targets.reset_index(drop=True), Y_hat.reset_index(drop=True)], axis=1)
@@ -297,7 +297,8 @@ if __name__ == "__main__":
     if args.model in ["xgboost", "catboost", "tabpfn", "edcn", "fm", "tabnet", "tab_transformer", "ft_transformer"]:
         dataset_suffix = f"tabular_{args.format}_{args.task}_{args.label}_{window_tag}"
         dataset_suffix = dataset_suffix + "_debug" if args.debug else dataset_suffix
-
+        # dataset_suffix = dataset_suffix + "_wo_swap"
+        
         dataset_dir_path = os.path.join(PROJECT_DIR, "data", "training_sets", args.representation, dataset_suffix)
         if args.task == "correct":
             raise ValueError("Event correction requires a sequence model such as transformer/lstm/gru")
@@ -345,11 +346,21 @@ if __name__ == "__main__":
 
     if not args.test_only:
         component = train(train_dataset, valid_dataset, args, params)
+        with open(os.path.join(save_path, "component.pkl"), "wb") as f:
+            pickle.dump(component, f)
     else:
         # Load pre-trained component
-        with open(os.path.join(save_path, "component.pkl"), "rb") as f:
-            component = pickle.load(f)
-        print(f"Loaded pre-trained model from {component.best_ckpt}")
+        if os.path.exists(os.path.join(save_path, "component.pkl")):
+            with open(os.path.join(save_path, "component.pkl"), "rb") as f:
+                component = pickle.load(f)
+            print(f"Loaded pre-trained model from {component.best_ckpt}")
+        else:
+            component_cls = component_dict[f"{args.task}_{args.model}"]
+            component = component_cls(
+                model=model_dict[args.model],
+                params=params,
+            )
+        
     # DDP spawns multiple processes; only rank 0 should run test & save results
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     if local_rank == 0:
@@ -359,5 +370,3 @@ if __name__ == "__main__":
             json.dump(metrics, f)
         df_preds.to_csv(os.path.join(save_path, "df_preds.csv"), index=False)
         
-        with open(os.path.join(save_path, "component.pkl"), "wb") as f:
-            pickle.dump(component, f)

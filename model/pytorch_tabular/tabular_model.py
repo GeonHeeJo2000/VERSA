@@ -364,7 +364,7 @@ class TabularModel:
             # Setting devices to auto if -1 so that lightning will use all available GPUs/CPUs
             trainer_args_config["devices"] = "auto"
         
-        trainer_args_config["devices"] = [5]
+        trainer_args_config["devices"] = [7]
         return pl.Trainer(
             logger=self.logger,
             callbacks=callbacks,

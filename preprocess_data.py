@@ -317,9 +317,9 @@ if __name__ == "__main__":
         python preprocess_data.py --provider wyscout --representation atomic --save_path ./data/processed/wyscout/atomic --n_jobs -1
         
         # versa representation
-        python preprocess_data.py --provider bepro --representation versa --save_path ./data/processed/bepro/versa --n_jobs -1
-        python preprocess_data.py --provider statsbomb --representation versa --save_path ./data/processed/statsbomb/versa --n_jobs -1
-        python preprocess_data.py --provider wyscout --representation versa --save_path ./data/processed/wyscout/versa --n_jobs -1
+        python preprocess_data.py --provider bepro --representation versa --save_path ./data/wo_swap_processed/bepro/versa --n_jobs -1
+        python preprocess_data.py --provider statsbomb --representation versa --save_path ./data/wo_swap_processed/statsbomb/versa --n_jobs -1
+        python preprocess_data.py --provider wyscout --representation versa --save_path ./data/wo_swap_processed/wyscout/versa --n_jobs -1
         
         # all representations
         python preprocess_data.py --provider bepro --representation all --save_path ./data/processed/bepro --n_jobs -1

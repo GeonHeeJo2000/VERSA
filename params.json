@@ -4,7 +4,7 @@
             "enable_categorical": true,
             "n_jobs": -1,
             "tree_method": "hist",
-            "device": "cuda:6",
+            "device": "cuda:5",
             "verbosity": 0
         }
     },
@@ -25,8 +25,11 @@
     },
     "tabpfn": {
         "ModelConfig":{
-            "ignore_pretraining_limits": false,
-            "device": "cuda:0"
+            "ignore_pretraining_limits": true,
+            "device": "cuda:4",
+            "n_jobs": 32,
+            "n_preprocessing_jobs": 32,
+            "memory_saving_mode": "auto"
         }
     },
     "tabnet": {
@@ -163,7 +166,7 @@
         },
         "TrainerConfig": {
             "auto_lr_find": true,
-            "batch_size": 128,
+            "batch_size": 256,
             "max_epochs": 100,
             "min_epochs": 20,
             "gradient_clip_val": 2.0,
@@ -212,15 +215,15 @@
     "lstm": {
         "DataConfig": {
             "batch_size": 128,
-            "num_workers": 32,
+            "num_workers": 16,
             "pin_memory": true,
             "drop_last": false
         },
         "TrainerConfig": {
             "max_epochs": 100,
-            "min_epochs": 20,
+            "min_epochs": 10,
             "accelerator": "auto",
-            "devices": [0, 1, 2, 3],
+            "devices": [0,4,5,6,7],
             "log_every_n_steps": 50
         },
         "OptimizerConfig": {
@@ -231,12 +234,12 @@
         },
         "ModelConfig": {
             "model_type": "lstm",
-            "hidden_dim": 128,
+            "hidden_dim": 64,
             "num_layers": 2,
             "dropout": 0.1,
             "bidirectional": false,
-            "transformer_nhead": 4,
-            "transformer_ff_dim": 256,
+            "transformer_nhead": 16,
+            "transformer_ff_dim": 64,
             "max_seq_len": 64,
             "cat_embedding_dims": null
         },
@@ -249,18 +252,18 @@
     "gru": {
         "DataConfig": {
             "batch_size": 128,
-            "num_workers": 32,
+            "num_workers": 16,
             "pin_memory": true,
             "persistent_workers": true,
             "drop_last": false
         },
         "TrainerConfig": {
             "max_epochs": 100,
-            "min_epochs": 20,
+            "min_epochs": 10,
             "log_every_n_steps": 50,
             "gradient_clip_val": 5.0,
             "accelerator": "gpu",
-            "devices": [0, 1, 2, 3],
+            "devices": [0,4,5,6,7],
             "precision": "16-mixed"
         },
         "OptimizerConfig": {
@@ -276,31 +279,31 @@
             "num_layers": 2,
             "dropout": 0.1,
             "bidirectional": true,
-            "transformer_nhead": 4,
-            "transformer_ff_dim": 256,
+            "transformer_nhead": 16,
+            "transformer_ff_dim": 64,
             "max_seq_len": 64,
             "cat_embedding_dims": null
         },
         "EarlyStopConfig": {
             "mode": "min",
-            "patience": 3,
+            "patience": 5,
             "min_delta": 0.001
         }
     },
   "transformer": {
         "DataConfig": {
             "batch_size": 128,
-            "num_workers": 32,
+            "num_workers": 16,
             "pin_memory": true,
             "drop_last": false,
             "persistent_workers": true
         },
         "TrainerConfig": {
             "max_epochs": 100,
-            "min_epochs": 20,
+            "min_epochs": 10,
             "accelerator": "gpu",
             "gradient_clip_val": 1.0,
-            "devices": [0,1,2,3],
+            "devices": [0,4,5,6,7],
             "precision": "32-true",
             "log_every_n_steps": 50
         },
@@ -314,23 +317,23 @@
         "ModelConfig": {
             "model_type": "st_transformer",
             "hidden_dim": 64,
-            "num_layers": 1,
+            "num_layers": 2,
             "dropout": 0.1,
             "bidirectional": false,
             "transformer_nhead": 16,
-            "transformer_ff_dim": 128,
+            "transformer_ff_dim": 64,
             "max_seq_len": 64,
             "cat_embedding_dims": null,
             "pooling": "attention",
             "use_cls_token": true,
-            "decoder_layers": 1,
+            "decoder_layers": 2,
             "decoder_nhead": 16,
-            "decoder_ff_dim": 128,
+            "decoder_ff_dim": 64,
             "head_dropout": 0.1
         },
         "EarlyStopConfig": {
             "mode": "min",
-            "patience": 8,
+            "patience": 5,
             "min_delta": 0.0005
         }
     }

@@ -103,10 +103,10 @@ class SequenceEncoder(nn.Module):
             raise ValueError(f"Unsupported model_type: {model_type}")
 
         # Decoder: Score (or Concede) Probability
-        self.head = nn.Sequential(
-            nn.Dropout(dropout),
-            nn.Linear(out_dim, 1),
-        )
+        # self.head = nn.Sequential(
+        #     nn.Dropout(dropout),
+        #     nn.Linear(out_dim, 1),
+        # )
         self.out_dim = out_dim
 
     def _embed_categorical(self, x_cat: torch.Tensor | None):
@@ -118,7 +118,7 @@ class SequenceEncoder(nn.Module):
             embs.append(emb(x_cat[:, :, i]))
         return torch.cat(embs, dim=-1)
 
-    def encode(self, x_num: torch.Tensor, x_cat: torch.Tensor | None = None):
+    def forward(self, x_num: torch.Tensor, x_cat: torch.Tensor | None = None):
         x_cat_emb = self._embed_categorical(x_cat)
 
         latent_parts = []
@@ -157,11 +157,11 @@ class SequenceEncoder(nn.Module):
 
         return out, h
 
-    def forward(self, x_num: torch.Tensor, x_cat: torch.Tensor | None = None):
-        _, h = self.encode(x_num, x_cat)
-        logits = self.head(h).squeeze(-1)
+    # def forward(self, x_num: torch.Tensor, x_cat: torch.Tensor | None = None):
+    #     _, h = self.encode(x_num, x_cat)
+    #     logits = self.head(h).squeeze(-1)
 
-        return logits
+    #     return logits
 
 class sequenceDecoder(nn.Module):
     """
@@ -186,13 +186,14 @@ class sequenceDecoder(nn.Module):
             batch_first=True,
             activation="gelu",
         )
-        self.decoder = nn.TransformerDecoder(dec_layer, num_layers=decoder_layers)
+        #self.decoder = nn.TransformerDecoder(dec_layer, num_layers=decoder_layers)
         self.head = nn.Linear(hidden_dim, output_dim)
     
     def forward(self, encoder_out: torch.Tensor):
         # For simplicity, use encoder output as both memory and target (auto-regressive decoding can be implemented if needed)
-        dec_out = self.decoder(encoder_out, encoder_out)
-        logits = self.head(dec_out)
+        #dec_out = self.decoder(encoder_out, encoder_out)
+        #logits = self.head(dec_out)
+        logits = self.head(encoder_out)
         return logits
     
 class UnifiedSequenceModel(nn.Module):
@@ -221,25 +222,25 @@ class UnifiedSequenceModel(nn.Module):
         state_ids: torch.Tensor | None = None,
         transition_mask=None,
     ):
-        seq_out, pooled = self.encoder.encode(x_num, x_cat)
+        seq_out, pooled = self.encoder(x_num, x_cat)
 
-        if self.task == "vaep":
-            return self.decoder(pooled).squeeze(-1)
+        #if self.task == "vaep":
+        return self.decoder(pooled).squeeze(-1)
 
-        if self.task == "predict":
-            logits = self.decoder(pooled)
-            if transition_mask is not None:
-                logits = transition_mask.apply(logits, state_ids)
-            return logits
+        # if self.task == "predict":
+        #     logits = self.decoder(pooled)
+        #     if transition_mask is not None:
+        #         logits = transition_mask.apply(logits, state_ids)
+        #     return logits
 
-        if self.task == "correct":
-            logits = self.decoder(seq_out)
-            if transition_mask is not None and state_ids is not None:
-                flat_logits = logits.reshape(-1, logits.size(-1))
-                flat_states = state_ids.reshape(-1)
-                flat_logits = transition_mask.apply(flat_logits, flat_states)
-                logits = flat_logits.reshape_as(logits)
-            return logits
+        # if self.task == "correct":
+        #     logits = self.decoder(seq_out)
+        #     if transition_mask is not None and state_ids is not None:
+        #         flat_logits = logits.reshape(-1, logits.size(-1))
+        #         flat_states = state_ids.reshape(-1)
+        #         flat_logits = transition_mask.apply(flat_logits, flat_states)
+        #         logits = flat_logits.reshape_as(logits)
+        #     return logits
 
         raise ValueError(f"Unsupported sequence task: {self.task}")
 
@@ -360,65 +361,74 @@ class UnifiedSequenceLightning(pl.LightningModule):
         self.weight_decay = weight_decay
         self.transition_mask = transition_mask
         self.label_smoothing = label_smoothing
-
+        self.criterion = nn.BCEWithLogitsLoss()
         weights = []
         for value in (score_pos_weight, concede_pos_weight):
             weights.append(1.0 if value is None else float(value))
         self.register_buffer("vaep_pos_weight", torch.tensor(weights, dtype=torch.float32))
 
     def forward(self, x_num, x_cat, state_ids=None):
-        return self.model(x_num, x_cat, state_ids=state_ids, transition_mask=self.transition_mask)
+        return self.model(x_num, x_cat)
 
-    def _loss(self, batch):
-        if self.task == "vaep":
-            x_num, x_cat, y = batch
-            logits = self(x_num, x_cat)
-            if self.label_smoothing > 0:
-                y = y * (1 - self.label_smoothing) + 0.5 * self.label_smoothing
-            pos_weight = self.vaep_pos_weight[:1] if self.vaep_pos_weight.numel() else None
-            return F.binary_cross_entropy_with_logits(logits, y.float(), pos_weight=pos_weight)
+    # def _loss(self, batch):
+    #     if self.task == "vaep":
+    #         x_num, x_cat, y = batch
+    #         logits = self(x_num, x_cat)
+    #         if self.label_smoothing > 0:
+    #             y = y * (1 - self.label_smoothing) + 0.5 * self.label_smoothing
+    #         pos_weight = self.vaep_pos_weight[:1] if self.vaep_pos_weight.numel() else None
+    #         return F.binary_cross_entropy_with_logits(logits, y.float(), pos_weight=pos_weight)
 
-        if self.task == "predict":
-            x_num, x_cat, state_ids, y = batch
-            logits = self(x_num, x_cat, state_ids)
-            return F.cross_entropy(logits, y.long(), label_smoothing=self.label_smoothing)
+    #     if self.task == "predict":
+    #         x_num, x_cat, state_ids, y = batch
+    #         logits = self(x_num, x_cat, state_ids)
+    #         return F.cross_entropy(logits, y.long(), label_smoothing=self.label_smoothing)
 
-        if self.task == "correct":
-            x_num, x_cat, state_ids, y = batch
-            logits = self(x_num, x_cat, state_ids)
-            return F.cross_entropy(
-                logits.reshape(-1, logits.size(-1)),
-                y.long().reshape(-1),
-                label_smoothing=self.label_smoothing,
-            )
+    #     if self.task == "correct":
+    #         x_num, x_cat, state_ids, y = batch
+    #         logits = self(x_num, x_cat, state_ids)
+    #         return F.cross_entropy(
+    #             logits.reshape(-1, logits.size(-1)),
+    #             y.long().reshape(-1),
+    #             label_smoothing=self.label_smoothing,
+    #         )
 
-        raise ValueError(f"Unsupported task: {self.task}")
+    #     raise ValueError(f"Unsupported task: {self.task}")
 
     def training_step(self, batch, batch_idx):
-        loss = self._loss(batch)
-        self.log(f"{self.task}/train_loss", loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
+        # loss = self._loss(batch)
+        x_num, x_cat, y = batch
+        logits = self(x_num, x_cat)
+        loss = self.criterion(logits, y)
+        self.log(f"{self.task}/train_loss", loss.item(), prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
-        loss = self._loss(batch)
-        self.log(f"{self.task}/val_loss", loss, prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
+        # loss = self._loss(batch)
+        x_num, x_cat, y = batch
+        logits = self(x_num, x_cat)
+        loss = self.criterion(logits, y)
+        self.log(f"{self.task}/val_loss", loss.item(), prog_bar=True, on_step=False, on_epoch=True, sync_dist=True)
         return loss
 
     def predict_step(self, batch, batch_idx, dataloader_idx=0):
-        if self.task == "vaep":
-            x_num, x_cat, y = batch
-            probs = torch.sigmoid(self(x_num, x_cat))
-            return probs.detach().cpu().numpy(), y.detach().cpu().numpy()
+        x_num, x_cat, y = batch
+        logits = self(x_num, x_cat)
+        probs = torch.sigmoid(logits)
+        return probs.detach().cpu().numpy(), y.detach().cpu().numpy()
+        # if self.task == "vaep":
+        #     x_num, x_cat, y = batch
+        #     probs = torch.sigmoid(self(x_num, x_cat))
+        #     return probs.detach().cpu().numpy(), y.detach().cpu().numpy()
 
-        x_num, x_cat, state_ids, y = batch
-        logits = self(x_num, x_cat, state_ids)
-        probs = torch.softmax(logits, dim=-1)
-        pred = torch.argmax(probs, dim=-1)
-        return pred.detach().cpu().numpy(), y.detach().cpu().numpy(), probs.detach().cpu().numpy()
+        # x_num, x_cat, state_ids, y = batch
+        # logits = self(x_num, x_cat, state_ids)
+        # probs = torch.softmax(logits, dim=-1)
+        # pred = torch.argmax(probs, dim=-1)
+        # return pred.detach().cpu().numpy(), y.detach().cpu().numpy(), probs.detach().cpu().numpy()
 
     def configure_optimizers(self):
         return torch.optim.AdamW(self.parameters(), lr=self.lr, weight_decay=self.weight_decay)
-
 
 class ActionTokenEmbedding(nn.Module):
     def __init__(
